@@ -5,6 +5,7 @@ use math
 use random
 use "./fonts.kv"
 use "./metrics.kv"
+use "./pen.kv"
 
 const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 const NEEDED = ["head", "maxp", "cmap", "hhea", "hmtx", "loca", "glyf"]
@@ -67,7 +68,11 @@ to open(bytes):
     return font
 end
 
-to named(name): return open(decoded(fonts.FONTS[name])) end
+# A font of pen.kv is no file: it is only the thickness of its pen.
+to named(name):
+    if pen.WEIGHTS.has(name): return {pen: pen.WEIGHTS[name]} end
+    return open(decoded(fonts.FONTS[name]))
+end
 
 # The bytes of a text in base64. The zeros that "=" stands for belong to no table.
 to decoded(base64):
@@ -117,10 +122,12 @@ to glyph_of(font, char):
 end
 
 to far(font, char):
+    if font.has("pen"): return pen.WIDE end
     return word(font.hmtx, math.min(glyph_of(font, char), font.widths - 1) * 4) * 1000 / font.em
 end
 
 to kerning(font, a, b):
+    if font.has("pen"): return 0 end
     if font.kern is []: return 0 end
     pair = glyph_of(font, a) * 65536 + glyph_of(font, b)
     low = 0
@@ -310,6 +317,7 @@ to outline(font, char): return traced(font, char, 1000, 0, 0.5) end
 # A letter of `size` dots, moved right by `shift` quarters of a dot: how much of each dot it covers
 # (0 to 255), row by row. The picture begins `left` dots right of the pen and `up` above the baseline.
 to letter(font, char, size, shift):
+    if font.has("pen"): return pen.letter(font.pen, char, size, shift) end
     lines = traced(font, char, size, shift / 4, 0.02)
     if lines is []: return {wide: 0, high: 0, left: 0, up: 0, dots: []} end
     x1 = lines[0][0]

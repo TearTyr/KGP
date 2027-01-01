@@ -13,12 +13,13 @@
 # the screen is described again; between events nothing runs.
 use math
 use "./metrics.kv"
+use "./pen.kv"
 
 # What holds for the whole screen. `text` is how much larger the user wants all letters.
 const SCREEN = {wide: 400, high: 800, text: 1, lean: 0.4663, edges: [0, 0, 0, 0]}
 # How close the letters of a font stand, in parts of their size, and the height of its lines.
-const SPACING = {title: -0.03, loud: -0.055, plain: 0, strong: 0, name: -0.045}
-const LINES = {title: 1.12, loud: 1, plain: 1.42, strong: 1.42, name: 0.95}
+const SPACING = {title: -0.03, loud: -0.055, plain: 0, strong: 0, name: -0.045, hair: 0, signal: 0}
+const LINES = {title: 1.12, loud: 1, plain: 1.42, strong: 1.42, name: 0.95, hair: 1.2, signal: 1.25}
 
 model Node:
     kind
@@ -138,6 +139,7 @@ end
 # --- letters ---
 
 to width_of(words, font, size):
+    if pen.WEIGHTS.has(font): return (pen.WIDE / 1000 + SPACING[font]) * length of words * size end
     widths = metrics.WIDTHS[font]
     sum = 0
     for each letter in words:

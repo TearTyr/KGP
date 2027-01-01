@@ -6,6 +6,7 @@ use math
 #   "even"   as fast all the way          "soft"  slow at both ends
 #   "out"    fast, and then it settles    "snap"  the same, much sharper
 #   "in"     slow, and then it is gone    "bounce" past the end and back, as a spring
+#   "swing"  slow, then very fast, and a long way to rest
 to at(time, start, over, way = "out"):
     t = math.min(1, math.max(0, (time - start) / over))
     if t is 0 or t is 1: return t end
@@ -13,6 +14,11 @@ to at(time, start, over, way = "out"):
     if way is "even": return t end
     if way is "soft": return t * t * (3 - 2 * t) end
     if way is "in": return t * t * t end
+    # Both halves are equally fast where they meet.
+    if way is "swing":
+        if t < 0.35: return 0.35 * math.pow(t / 0.35, 4) end
+        return 1 - 0.65 * math.pow(u / 0.65, 4)
+    end
     if way is "snap": return 1 - u * u * u * u * u end
     if way is "bounce": return 1 - math.exp(-6 * t) * math.cos(9.4248 * t) * u end
     return 1 - u * u * u

@@ -1,0 +1,225 @@
+# A font of KGP's own, drawn with a pen of one thickness: thin signs of a machine with cut corners,
+# all equally wide. Its letters are lines, so a scene can also bend, stretch or write them
+# (`ways`), and any thickness is one number. Small letters look like large ones.
+use math
+use json
+
+# How thick the pen is, as a part of the size of the letters: `hair` is for large words.
+const WEIGHTS = {hair: 0.042, signal: 0.072}
+const WIDE = 600                        # from one letter to the next, in thousandths of the size
+const SCALE = 0.07                      # one step of the grid below, as a part of the size
+const SIDE = 0.09                       # from the pen to the left edge of the letter
+
+# On a grid 6 wide and 10 high, with y down and the foot at 10: x y x y, and "|" lifts the pen.
+const LETTERS = {
+    "A": "0 10 0 3 2.5 0 3.5 0 6 3 6 10|0 6.5 6 6.5",
+    "B": "4.5 5 6 3.5 6 1.5 4.5 0 0 0 0 10 4.5 10 6 8.5 6 6.5 4.5 5 0 5",
+    "C": "6 2 4 0 2 0 0 2 0 8 2 10 4 10 6 8",
+    "D": "0 0 3.5 0 6 2.5 6 7.5 3.5 10 0 10 0 0",
+    "E": "6 0 0 0 0 10 6 10|0 5 4.5 5",
+    "F": "6 0 0 0 0 10|0 5 4.5 5",
+    "G": "6 2 4 0 2 0 0 2 0 8 2 10 4 10 6 8 6 5.5 3.5 5.5",
+    "H": "0 0 0 10|6 0 6 10|0 5 6 5",
+    "I": "1 0 5 0|3 0 3 10|1 10 5 10",
+    "J": "2 0 6 0 6 8 4 10 2 10 0 8",
+    "K": "0 0 0 10|6 0 1.5 5 6 10|0 5 1.5 5",
+    "L": "0 0 0 10 6 10",
+    "M": "0 10 0 0 3 4.5 6 0 6 10",
+    "N": "0 10 0 0 6 10 6 0",
+    "O": "2 0 4 0 6 2 6 8 4 10 2 10 0 8 0 2 2 0",
+    "P": "0 10 0 0 4.5 0 6 1.5 6 4 4.5 5.5 0 5.5",
+    "Q": "2 0 4 0 6 2 6 8 4 10 2 10 0 8 0 2 2 0|3.5 7 6.3 10.6",
+    "R": "0 10 0 0 4.5 0 6 1.5 6 4 4.5 5.5 0 5.5|3 5.5 6 10",
+    "S": "6 1.5 4.5 0 1.5 0 0 1.5 0 3.5 1.5 5 4.5 5 6 6.5 6 8.5 4.5 10 1.5 10 0 8.5",
+    "T": "0 0 6 0|3 0 3 10",
+    "U": "0 0 0 8 2 10 4 10 6 8 6 0",
+    "V": "0 0 0 4 3 10 6 4 6 0",
+    "W": "0 0 0 10 3 5.5 6 10 6 0",
+    "X": "0 0 6 10|6 0 0 10",
+    "Y": "0 0 0 2 3 5.5 6 2 6 0|3 5.5 3 10",
+    "Z": "0 0 6 0 0 10 6 10",
+    "ẞ": "0 10 0 2 2 0 4 0 6 2 4 4.5 6 6.5 6 8.5 4.5 10 2.5 10",
+    "Æ": "6 0 2.5 0 0 3 0 10|3 0 3 10 6 10|0 6 5 6",
+    "Ø": "2 0 4 0 6 2 6 8 4 10 2 10 0 8 0 2 2 0|6.5 -0.5 -0.5 10.5",
+    "0": "2 0 4 0 6 2 6 8 4 10 2 10 0 8 0 2 2 0|4.4 3.2 1.6 6.8",
+    "1": "1 2 3 0 3 10|1 10 5 10",
+    "2": "0 2 2 0 4 0 6 2 6 4 0 10 6 10",
+    "3": "0 1.5 1.5 0 4.5 0 6 1.5 6 3.5 4.5 5 2 5|4.5 5 6 6.5 6 8.5 4.5 10 1.5 10 0 8.5",
+    "4": "4.5 10 4.5 0 0 7 6 7",
+    "5": "6 0 0 0 0 4.5 4 4.5 6 6.5 6 8 4 10 1.5 10 0 8.5",
+    "6": "5 0 3.5 0 0 4 0 8 2 10 4 10 6 8 6 6.5 4 4.5 0 4.5",
+    "7": "0 0 6 0 2 10",
+    "8": "1.5 5 0 3.5 0 1.5 1.5 0 4.5 0 6 1.5 6 3.5 4.5 5 1.5 5 0 6.5 0 8.5 1.5 10 4.5 10 6 8.5 6 6.5 4.5 5",
+    "9": "1 10 2.5 10 6 6 6 2 4 0 2 0 0 2 0 3.5 2 5.5 6 5.5",
+    " ": "", " ": "",
+    ".": "3 9.8 3 10", ",": "3 9.5 2.2 11.5", ":": "3 3 3 3.2|3 8 3 8.2", ";": "3 3 3 3.2|3 8 2.2 10",
+    "!": "3 0 3 7|3 9.8 3 10", "?": "0 1.5 1.5 0 4.5 0 6 1.5 6 3 3 5.5 3 7|3 9.8 3 10",
+    "-": "1 5 5 5", "–": "0 5 6 5", "_": "0 10.8 6 10.8", "+": "3 2 3 8|0 5 6 5", "=": "0 3.5 6 3.5|0 6.5 6 6.5",
+    "*": "3 1.5 3 6.5|0.8 2.7 5.2 5.3|5.2 2.7 0.8 5.3", "/": "6 -0.5 0 10.5", "\\": "0 -0.5 6 10.5", "|": "3 -0.5 3 10.5",
+    "(": "4.5 -0.8 2.5 1.7 2.5 8.3 4.5 10.8", ")": "1.5 -0.8 3.5 1.7 3.5 8.3 1.5 10.8",
+    "[": "5 -0.8 2.5 -0.8 2.5 10.8 5 10.8", "]": "1 -0.8 3.5 -0.8 3.5 10.8 1 10.8",
+    "<": "5.5 1.5 1 5 5.5 8.5", ">": "0.5 1.5 5 5 0.5 8.5",
+    "'": "3 0 3 2.5", "’": "3.4 0 2.6 2.5", "\"": "1.8 0 1.8 2.5|4.2 0 4.2 2.5", "“": "1.6 0 2.2 2.5|4 0 4.6 2.5", "”": "2.2 0 1.6 2.5|4.6 0 4 2.5",
+    "#": "2 0.5 1.4 9.5|4.6 0.5 4 9.5|0 3.5 6 3.5|0 6.5 6 6.5", "%": "6 0 0 10|0.5 0.5 1.5 0.5 1.5 2 0.5 2 0.5 0.5|4.5 8 5.5 8 5.5 9.5 4.5 9.5 4.5 8",
+    "&": "6 10 1 3 1 1.5 2.3 0 3.6 1.5 3.6 2.8 0 6 0 8.3 1.7 10 3.5 10 6 6.5",
+    "@": "4.3 7 2.5 7 2 6 2 4 2.7 3 4.3 3 4.3 7 6 6.3 6 2 4 0 2 0 0 2 0 8 2 10 5 10", "·": "3 4.9 3 5.1", "…": "0.5 9.8 0.5 10|3 9.8 3 10|5.5 9.8 5.5 10"
+}
+# What a letter of Western Europe has above or below it.
+const MARKS = {
+    "ÄËÏÖÜŸ": "1.5 -2.4 1.5 -2.2|4.5 -2.4 4.5 -2.2", "ÁÉÍÓÚÝ": "4.3 -3 2.4 -1.6", "ÀÈÌÒÙ": "1.7 -3 3.6 -1.6",
+    "ÂÊÎÔÛ": "1 -1.5 3 -3 5 -1.5", "ÃÑÕ": "0.8 -1.7 2.2 -2.5 3.8 -1.7 5.2 -2.5", "Å": "3 -3.2 4 -2.2 3 -1.2 2 -2.2 3 -3.2", "Ç": "3 10 3 11.2 2 12"
+}
+const PLAIN = {"ÄÁÀÂÃÅ": "A", "ËÉÈÊ": "E", "ÏÍÌÎ": "I", "ÖÓÒÔÕ": "O", "ÜÚÙÛ": "U", "ŸÝ": "Y", "Ñ": "N", "Ç": "C"}
+const MISSING = "0 0 6 0 6 10 0 10 0 0"
+
+# --- letters as lines ---
+
+to numbers(way):
+    out = []
+    for each one in way.split("|"):
+        if one is not "": out.add(one.split(" ").map(when(n): return json.parse(n) end)) end
+    end
+    return out
+end
+
+# The ways of the pen for a letter, each [x, y, x, y, ...] on the grid, 6 wide and 10 high.
+to ways(char):
+    c = char.upper()
+    if c is "ß" or c is "SS": c = "ẞ" end
+    if LETTERS.has(c): return numbers(LETTERS[c]) end
+    for each group in PLAIN:
+        if group.contains(c):
+            out = numbers(LETTERS[PLAIN[group]])
+            for each m in MARKS:
+                if m.contains(c): for each way in numbers(MARKS[m]): out.add(way) end end
+            end
+            return out
+        end
+    end
+    return numbers(MISSING)
+end
+
+# Corners become bends: each time, every corner is cut at a quarter of its two lines.
+to round_(way, often = 2):
+    repeat often times:
+        out = [way[0], way[1]]
+        n = length of way / 2
+        for each i from 0 to n - 2:
+            for each part in [0.25, 0.75]:
+                if (i > 0 or part > 0.5) and (i < n - 2 or part < 0.5):
+                    out.add(way[i * 2] + (way[i * 2 + 2] - way[i * 2]) * part)
+                    out.add(way[i * 2 + 1] + (way[i * 2 + 3] - way[i * 2 + 1]) * part)
+                end
+            end
+        end
+        out.add(way[-2])
+        out.add(way[-1])
+        way = out
+    end
+    return way
+end
+
+# --- letters as dots, for letters.kv ---
+
+to letter(weight, char, size, shift):
+    k = size * SCALE
+    lines = ways(char).map(when(way): return placed(way, k, size * SIDE + shift / 4) end)
+    half = math.max(0.3, size * weight / 2)
+    x1 = 99999
+    y1 = 99999
+    x2 = -99999
+    y2 = -99999
+    for each line in lines:
+        for each i from 0 to length of line / 2 - 1:
+            x1 = math.min(x1, line[i * 2])
+            x2 = math.max(x2, line[i * 2])
+            y1 = math.min(y1, line[i * 2 + 1])
+            y2 = math.max(y2, line[i * 2 + 1])
+        end
+    end
+    if x1 > x2: return {wide: 0, high: 0, left: 0, up: 0, dots: []} end
+    left = math.floor(x1 - half - 0.5)
+    top = math.floor(y1 - half - 0.5)
+    wide = math.ceil(x2 + half + 0.5) - left
+    high = math.ceil(y2 + half + 0.5) - top
+    dots = []
+    for each i from 1 to wide * high: dots.add(0) end
+    for each line in lines:
+        for each i from 0 to length of line / 2 - 2:
+            stroke(dots, wide, high, half, line[i * 2] - left, line[i * 2 + 1] - top, line[i * 2 + 2] - left, line[i * 2 + 3] - top)
+        end
+    end
+    return {wide: wide, high: high, left: left, up: -top, dots: dots}
+end
+
+to placed(way, k, right):
+    out = []
+    for each i from 0 to length of way / 2 - 1:
+        out.add(way[i * 2] * k + right)
+        out.add((way[i * 2 + 1] - 10) * k)
+    end
+    return out
+end
+
+# A line with round ends: a dot is covered as far as the pen reaches over it.
+to stroke(dots, wide, high, half, x1, y1, x2, y2):
+    far = half + 0.5
+    dx = x2 - x1
+    dy = y2 - y1
+    long = math.max(dx * dx + dy * dy, 0.000001)
+    for each y from math.max(0, math.floor(math.min(y1, y2) - far)) to math.min(high - 1, math.floor(math.max(y1, y2) + far)):
+        for each x from math.max(0, math.floor(math.min(x1, x2) - far)) to math.min(wide - 1, math.floor(math.max(x1, x2) + far)):
+            px = x + 0.5 - x1
+            py = y + 0.5 - y1
+            part = math.min(1, math.max(0, (px * dx + py * dy) / long))
+            px -= dx * part
+            py -= dy * part
+            d = math.sqrt(px * px + py * py)
+            # A pen thinner than a dot covers only a part of it.
+            there = math.min(1, math.max(0, far - d)) - math.min(1, math.max(0, 0.5 - half - d))
+            v = math.floor(there * 255 + 0.5)
+            at = y * wide + x
+            if v > dots[at]: dots[at] = v end
+        end
+    end
+end
+
+test "every sign has whole points, and lies near its box":
+    for each c in LETTERS:
+        for each way in ways(c):
+            assert length of way >= 4 and length of way % 2 is 0, c
+            for each i from 0 to length of way / 2 - 1:
+                assert way[i * 2] >= -1 and way[i * 2] <= 7, c
+                assert way[i * 2 + 1] >= -1 and way[i * 2 + 1] <= 12, c
+            end
+        end
+    end
+end
+
+test "small letters, umlauts and what is missing":
+    assert ways("a") is ways("A")
+    assert length of ways("ä") is length of ways("A") + 2
+    assert ways("ß") is ways("ẞ")
+    assert ways("あ") is numbers(MISSING)
+end
+
+to darkest(l):
+    out = 0
+    for each v in l.dots: out = math.max(out, v) end
+    return out
+end
+
+test "a dot is covered as much as the pen is thick":
+    thin = letter(0.02, "I", 20, 0)
+    thick = letter(0.2, "I", 20, 0)
+    assert darkest(thin) < 180
+    assert darkest(thick) is 255
+    assert letter(0.1, " ", 20, 0).wide is 0
+end
+
+test "a rounded way keeps its ends":
+    a = [0, 0, 10, 0, 10, 10]
+    b = round_(a)
+    assert b.slice(0, 2) is [0, 0] and b.slice(length of b - 2) is [10, 10]
+    assert length of b > length of a
+end

@@ -112,6 +112,12 @@ const TEAR = "vec4 look(vec2 at) \{
   return last(vec2(x - on * N(0) * .12 * (chance(vec2(row, 9.)) - .3), at.y));
 \}"
 
+const NEGATIVE = "vec4 look(vec2 at) \{
+  vec3 c = last(at).rgb;
+  float ends = max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b));
+  return vec4(mix(c, c + 1. - ends, N(0)), 1);
+\}"
+
 # `smaller`: on a picture so many times less wide and high.
 to own(source, numbers = [], smaller = 1): return [{source: source, numbers: numbers, smaller: smaller}] end
 
@@ -156,6 +162,9 @@ to raster(size, much = 1, paper = [1, 1, 1]): return own(RASTER, [size, much, pa
 
 # Another `turn` tears at other places.
 to tear(much, turn): return own(TEAR, [much, turn]) end
+
+# Light becomes dark and dark light, and blue stays blue. Not more than three times in a second: flashes can make people ill.
+to negative(much = 1): return own(NEGATIVE, [much]) end
 
 # 1, 1 and 0 change nothing. Color 0 is gray.
 to tone(color, contrast, light): return own(TONE, [color, contrast, light]) end

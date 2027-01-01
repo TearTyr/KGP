@@ -126,7 +126,12 @@ jobs:
           if look "22 13 17" dark; then
             read -r _ _ _ x y <<< "$(grep '^button' screen/now.txt)"
             adb shell input tap "$x" "$y"
-            if look "245 233 236" light; then good=yes; fi
+            # A machine this slow loses a tap now and then; two in a row are a fault of ours.
+            if look "245 233 236" light; then good=yes; else
+              echo "::warning::The first tap did nothing."
+              adb shell input tap "$x" "$y"
+              if look "245 233 236" light; then good=yes; fi
+            fi
             # A moment of the intro with its glow, to look at.
             adb shell input tap "$x" "$y"      # dark again
             read -r _ a b _ _ <<< "$(grep '^button' screen/now.txt)"

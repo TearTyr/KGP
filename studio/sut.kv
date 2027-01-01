@@ -12,7 +12,8 @@ const NOT_COLUMNS = ["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN"]
 
 to bad(why): raise "This is not a brush file: " + why end
 
-# {name, settings, brushes: [{name, settings}, ...], tips, closed, unknown}
+# {name, settings, brushes: [{name, settings, tip, grain}, ...], tips, closed, unknown}
+# `tip` and `grain` say which one of `tips` it is, or none.
 # `name` and `settings` are those of the first brush.
 to read(bytes):
     all = tables(bytes)
@@ -22,6 +23,22 @@ to read(bytes):
     unknown = {}
     brushes = []
     name = ""
+    tips = []
+    places = []
+    closed = 0
+    for each row in all.get("MaterialFile", []):
+        tip = none
+        if row.get("FileData") is a list: tip = last_picture(row["FileData"]) end
+        if tip is none:
+            closed += 1
+        else:
+            tips.add(tip)
+            places.add(row.get("OriginalPath", ""))
+        end
+    end
+    one_of = when(row): return {
+        name: name, settings: settings_of(row, unknown), tip: picture_of(row, "BrushPatternImageArray", places), grain: picture_of(row, "TextureImage", places)
+    } end
     by_id = {}
     for each row in variants: by_id["{row.get("VariantID", row.get("_PW_ID"))}"] = row end
     # A node also keeps the settings its brush was born with; only the ones in use count.
@@ -29,21 +46,35 @@ to read(bytes):
         if node.get("NodeName") is a text: name = node["NodeName"] end
         id = "{node.get("NodeVariantID")}"
         if by_id.has(id):
-            brushes.add({name: name, settings: settings_of(by_id[id], unknown)})
+            brushes.add(one_of(by_id[id]))
             by_id.remove(id)
         end
     end
     if brushes is empty:
-        for each row in variants: brushes.add({name: name, settings: settings_of(row, unknown)}) end
-    end
-    tips = []
-    closed = 0
-    for each row in all.get("MaterialFile", []):
-        tip = none
-        if row.get("FileData") is a list: tip = last_picture(row["FileData"]) end
-        if tip is none: closed += 1 else: tips.add(tip) end
+        for each row in variants: brushes.add(one_of(row)) end
     end
     return {name: brushes[0].name, settings: brushes[0].settings, brushes: brushes, tips: tips, closed: closed, unknown: unknown.keys()}
+end
+
+# A list of pictures holds their places as texts. Which of the pictures in the file comes first?
+to picture_of(row, column, places):
+    blob = row.get(column)
+    if not (blob is a list) or length of blob < 20: return none end
+    words = utf16(blob.slice(16, length of blob - length of blob % 2), 0)
+    found = none
+    first_ = none
+    i = 0
+    for each place in places:
+        if place is a text and place is not "" and place in words:
+            at = length of words.split(place)[0]
+            if first_ is none or at < first_:
+                first_ = at
+                found = i
+            end
+        end
+        i += 1
+    end
+    return found
 end
 
 to settings_of(row, unknown):
@@ -78,14 +109,18 @@ to curve_in(blob):
 end
 
 # What the pen changes about a setting (seen in real files of version 5, nowhere described):
-# twelve numbers, of which the third says what counts, and then two curves. The second curve
-# and the other numbers are kept, but what they mean is not certain.
+# twelve numbers (ten or eleven in older versions), of which the first says how many bytes they
+# take and the third what counts, and then two curves. The second curve and the other numbers are
+# kept, but what they mean is not certain.
 to effect_in(blob):
-    if length of blob < 48 or length of blob % 4 is not 0 or big(blob, 0, 4) is not 48: return none end
-    n = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(when(i): return signed(blob, i * 4) end)
-    if n[8] < 0 or n[9] < 0 or 48 + n[8] + n[9] is not length of blob: return none end
-    first = points_in(blob.slice(48, 48 + n[8]))
-    second = points_in(blob.slice(48 + n[8]))
+    if length of blob < 40 or length of blob % 4 is not 0: return none end
+    head = big(blob, 0, 4)
+    if head is not in [40, 44, 48] or length of blob < head: return none end
+    n = []
+    for each at from 0 to head / 4 - 1: n.add(signed(blob, at * 4)) end
+    if n[8] < 0 or n[9] < 0 or head + n[8] + n[9] is not length of blob: return none end
+    first = points_in(blob.slice(head, head + n[8]))
+    second = points_in(blob.slice(head + n[8]))
     if first is none or second is none: return none end
     return {pressure: bit.band(n[2], 16) is not 0, least: n[3] / 100, curve: first, numbers: n, second: second}
 end
@@ -521,4 +556,19 @@ test "what pressure changes":
     assert [e.pressure, e.least, e.curve, e.numbers[6], e.second] is [true, 0.72, [0.0, 0.0, 0.5, 1.0], -1, []]
     assert effect_in(blob.slice(0, 88)) is none
     assert table_in([0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 7]) is [[7]]
+end
+
+test "a brush knows its pictures, and older versions count pressure too":
+    row = {Tips: [0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 40, 0, 0, 0, 3, 98, 0, 47, 0, 50, 0, 0, 0]}
+    assert picture_of(row, "Tips", ["a/1", "", "b/2"]) is 2
+    assert picture_of(row, "Tips", ["a/1"]) is none
+    assert picture_of({}, "Tips", ["b/2"]) is none
+    # As version 1 to 4 write it: eleven numbers.
+    old = []
+    for each n in [44, 240, 16, 10, 100, 0, 0, 0, 0, 0, 500]:
+        for each b in [0, 0, math.floor(n / 256), n % 256]: old.add(b) end
+    end
+    assert effect_in(old).pressure
+    assert effect_in(old).least is 0.1
+    assert effect_in(old.slice(0, 40)) is none
 end

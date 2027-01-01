@@ -1,0 +1,463 @@
+# Reads the brush files of Clip Studio (.sut). Such a file is an SQLite 3 database:
+# https://www.sqlite.org/fileformat.html
+# The file comes from a stranger, so every place and length in it is checked before use.
+use bit
+use math
+use random
+use sys.fs
+
+const PNG = [137, 80, 78, 71, 13, 10, 26, 10]
+const INT_SIZES = [0, 1, 2, 3, 4, 6, 8, 8, 0, 0]
+const NOT_COLUMNS = ["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN"]
+
+to bad(why): raise "This is not a brush file: " + why end
+
+# {name, settings, brushes: [{name, settings}, ...], tips, closed, unknown}
+# `name` and `settings` are those of the first brush.
+to read(bytes):
+    all = tables(bytes)
+    variants = all.get("Variant", [])
+    if variants is empty: bad("it has no brush in it") end
+    nodes = all.get("Node", [])
+    unknown = {}
+    brushes = []
+    name = ""
+    by_id = {}
+    for each row in variants: by_id["{row.get("VariantID", row.get("_PW_ID"))}"] = row end
+    # A node also keeps the settings its brush was born with; only the ones in use count.
+    for each node in nodes:
+        if node.get("NodeName") is a text: name = node["NodeName"] end
+        id = "{node.get("NodeVariantID")}"
+        if by_id.has(id):
+            brushes.add({name: name, settings: settings_of(by_id[id], unknown)})
+            by_id.remove(id)
+        end
+    end
+    if brushes is empty:
+        for each row in variants: brushes.add({name: name, settings: settings_of(row, unknown)}) end
+    end
+    tips = []
+    closed = 0
+    for each row in all.get("MaterialFile", []):
+        tip = none
+        if row.get("FileData") is a list: tip = last_picture(row["FileData"]) end
+        if tip is none: closed += 1 else: tips.add(tip) end
+    end
+    return {name: brushes[0].name, settings: brushes[0].settings, brushes: brushes, tips: tips, closed: closed, unknown: unknown.keys()}
+end
+
+to settings_of(row, unknown):
+    settings = {}
+    for each column in row:
+        value = row[column]
+        if value is none or value is "" or value is []: continue end
+        if value is a list:
+            value = curve_in(value) otherwise material_in(value)
+            if value is none:
+                unknown[column] = true
+                continue
+            end
+        end
+        settings[column] = value
+    end
+    return settings
+end
+
+to curve_in(blob):
+    size = length of blob
+    if size < 36 or (size - 28) % 8 is not 0: return none end
+    if big(blob, 12, 8) is not 0 or big(blob, 20, 8) is not 0 or big(blob, 4, 4) * 8 > size - 28: return none end
+    numbers = []
+    for each n from 0 to (size - 28) / 8 - 1:
+        bits = big(blob, 28 + n * 8, 8)
+        # No curve has infinity or "not a number" in it.
+        if bit.band(bit.shr(bits, 52), 2047) is 2047: return none end
+        numbers.add(bit.float_from_bits(bits))
+    end
+    return numbers
+end
+
+to material_in(blob):
+    size = length of blob
+    if size < 20 or size % 2 is not 0 or blob.slice(size - 2) is not [0, 0]: return none end
+    name = utf16(blob.slice(16, size - 2), 0)
+    for each c in name:
+        if c.code() < 32 or c is "�": return none end
+    end
+    return name
+end
+
+# The last complete PNG in a material, or none if the material is closed.
+to last_picture(blob):
+    found = none
+    walked = {}
+    at = 0
+    while at < length of blob:
+        if blob[at] is 137 and blob.slice(at, at + 8) is PNG:
+            stop = png_end(blob, at + 8, walked)
+            if stop is not none:
+                found = [at, stop]
+                at = stop
+                continue
+            end
+        end
+        at += 1
+    end
+    if found is none: return none end
+    return blob.slice(found[0], found[1])
+end
+
+# `walked` holds the chunks that led nowhere, so that many false beginnings cost no extra time.
+to png_end(blob, at, walked):
+    while at + 12 <= length of blob and not walked.has("{at}"):
+        walked["{at}"] = true
+        next = at + 12 + big(blob, at, 4)
+        if next > length of blob: return none end
+        if blob.slice(at + 4, at + 8) is [73, 69, 78, 68]: return next end
+        at = next
+    end
+    return none
+end
+
+# From the name of each table to its rows: {column: none, number, text or list of bytes}
+# A row that is older than a column does not have that column, so ask with `row.get(column)`.
+to tables(bytes):
+    if length of bytes < 512 or bytes.slice(0, 15) is not "SQLite format 3".bytes(): bad("it does not begin like one") end
+    size = big(bytes, 16, 2)
+    if size is 1: size = 65536 end
+    if size < 512 or bit.band(size, size - 1) is not 0: bad("its page size is {size}") end
+    db = {bytes: bytes, size: size, usable: size - bytes[20], encoding: big(bytes, 56, 4), seen: {}, left: length of bytes}
+    if db.usable < 480 or db.encoding < 1 or db.encoding > 3: bad("its header is damaged") end
+    # Old programs do not keep the number of pages; then these two differ.
+    if big(bytes, 24, 4) is big(bytes, 92, 4) and big(bytes, 28, 4) * size > length of bytes: bad("its end is missing") end
+    found = {}
+    for each entry in rows(db, 1):
+        if length of entry.values < 5: bad("its list of tables is damaged") end
+        name = entry.values[1]
+        root = entry.values[3]
+        sql = entry.values[4]
+        if entry.values[0] is not "table" or root is 0: continue end
+        if name is not a text or root is not an int or sql is not a text: bad("its list of tables is damaged") end
+        columns = columns_in(sql)
+        list = []
+        for each raw in rows(db, root):
+            row = {}
+            for each n from 0 to math.min(length of columns, length of raw.values) - 1:
+                value = raw.values[n]
+                # shortcut: a key named only at the end of the CREATE TABLE stays none, until a brush has one.
+                if value is none and columns[n].is_id: value = raw.id end
+                row[columns[n].name] = value
+            end
+            list.add(row)
+        end
+        found[name] = list
+    end
+    return found
+end
+
+# [{name, is_id}, ...] from a CREATE TABLE. `is_id` means that SQLite keeps the value as the row's number.
+to columns_in(sql):
+    words = words_in(sql)
+    columns = []
+    depth = 0
+    fresh = false
+    for each n from 0 to length of words - 1:
+        word = words[n].text
+        mark = not words[n].quoted
+        if mark and word is "(":
+            depth += 1
+            fresh = depth is 1
+        else if mark and word is ")":
+            depth -= 1
+            if depth is 0: break end
+        else if mark and word is "," and depth is 1:
+            fresh = true
+        else if fresh:
+            fresh = false
+            if mark and word.upper() is in NOT_COLUMNS: break end
+            kind = words.slice(n + 1, n + 4).map(when(w): return w.text.upper() end)
+            columns.add({name: word, is_id: kind is ["INTEGER", "PRIMARY", "KEY"]})
+        end
+    end
+    return columns
+end
+
+to words_in(sql):
+    words = []
+    word = ""
+    close = ""
+    before = ""
+    for each c in sql + " ":
+        if close is not "":
+            if c is close:
+                words.add({text: word, quoted: true})
+                word = ""
+                close = ""
+            else: word += c end
+        else if c is in "\"'`[ \t\r\n(),":
+            if word is not "": words.add({text: word, quoted: false}) end
+            word = ""
+            if c is in "(),": words.add({text: c, quoted: false}) end
+            if c is in "\"'`":
+                close = c
+                # A doubled quote stands for one that belongs to the name.
+                if c is before: word = words.pop().text + c end
+            end
+            if c is "[": close = "]" end
+        else: word += c end
+        before = c
+    end
+    return words
+end
+
+# All rows of the table that begins on page `root`: [{id, values}, ...]
+to rows(db, root):
+    list = []
+    waiting = [root]
+    while waiting is not empty:
+        number = waiting.pop()
+        start = page_start(db, number)
+        head = start
+        if number is 1: head += 100 end
+        kind = db.bytes[head]
+        count = big(db.bytes, head + 3, 2)
+        if kind is not 5 and kind is not 13: bad("page {number} is of the unknown kind {kind}") end
+        cells = head + 8
+        if kind is 5: cells += 4 end
+        if cells + count * 2 > start + db.usable: bad("page {number} is damaged") end
+        if kind is 5: waiting.add(big(db.bytes, head + 8, 4)) end
+        for each n from 0 to count - 1:
+            # Pages are taken from the end of `waiting`, so an inner page puts its last one first.
+            place = n
+            if kind is 5: place = count - 1 - n end
+            cell = start + big(db.bytes, cells + place * 2, 2)
+            if cell + 4 > start + db.usable: bad("page {number} is damaged") end
+            if kind is 5: waiting.add(big(db.bytes, cell, 4)) else: list.add(row_at(db, cell, start + db.usable)) end
+        end
+    end
+    return list
+end
+
+# No page belongs to two places, so a page that comes again is a circle.
+to page_start(db, number):
+    if number < 1 or number * db.size > length of db.bytes: bad("page {number} is missing") end
+    if db.seen.has("{number}"): bad("page {number} is used twice") end
+    db.seen["{number}"] = true
+    return (number - 1) * db.size
+end
+
+to row_at(db, cell, limit):
+    sizes = varint(db.bytes, cell)
+    size = sizes[0]
+    id = varint(db.bytes, sizes[1])
+    at = id[1]
+    # All rows together cannot be longer than the file.
+    db.left -= math.max(size, 0)
+    if size < 1 or db.left < 0: bad("a row is too long") end
+    here = size
+    if size > db.usable - 35:
+        least = math.floor((db.usable - 12) * 32 / 255) - 23
+        here = least + (size - least) % (db.usable - 4)
+        if here > db.usable - 35: here = least end
+        if at + here + 4 > limit: bad("a row is damaged") end
+    end
+    if at + here > limit: bad("a row is damaged") end
+    data = db.bytes.slice(at, at + here)
+    at += here
+    while length of data < size:
+        start = page_start(db, big(db.bytes, at, 4))
+        for each b in db.bytes.slice(start + 4, start + math.min(db.usable, 4 + size - length of data)): data.add(b) end
+        at = start
+    end
+    return {id: id[0], values: values_in(data, db.encoding)}
+end
+
+to values_in(data, encoding):
+    head = varint(data, 0)
+    at = head[1]
+    place = head[0]
+    values = []
+    while at < head[0]:
+        next = varint(data, at)
+        kind = next[0]
+        at = next[1]
+        if kind < 0 or kind is 10 or kind is 11: bad("a value is of an unknown kind") end
+        size = INT_SIZES[kind] otherwise math.floor((kind - 12) / 2)
+        if place + size > length of data: bad("a value is cut off") end
+        if kind is 0: values.add(none)
+        else if kind is 7: values.add(bit.float_from_bits(big(data, place, 8)))
+        else if kind is 8 or kind is 9: values.add(kind - 8)
+        else if kind < 7:
+            value = big(data, place, size)
+            if data[place] > 127 and size < 8: value -= bit.shl(1, size * 8) end
+            values.add(value)
+        else:
+            blob = data.slice(place, place + size)
+            if kind % 2 is 0: values.add(blob)
+            else if encoding is 1: values.add(utf8(blob))
+            else: values.add(utf16(blob, encoding - 2)) end
+        end
+        place += size
+    end
+    return values
+end
+
+# A whole number of `size` bytes, the largest first.
+to big(bytes, at, size):
+    if at < 0 or at + size > length of bytes: bad("it ends too early") end
+    value = 0
+    for each n from at to at + size - 1: value = bit.bor(bit.shl(value, 8), bytes[n]) end
+    return value
+end
+
+# [value, the place after it]: seven bits in each byte, and all eight in the ninth.
+to varint(bytes, at):
+    value = 0
+    for each n from 0 to 8:
+        b = big(bytes, at + n, 1)
+        if n is 8: return [bit.bor(bit.shl(value, 8), b), at + 9] end
+        value = bit.bor(bit.shl(value, 7), bit.band(b, 127))
+        if b < 128: return [value, at + n + 1] end
+    end
+end
+
+to letter(code):
+    if code > 1114111 or code >= 55296 and code < 57344: return "�" end
+    return bit.chr(code)
+end
+
+# Letters that are damaged become "�".
+to utf8(bytes):
+    result = ""
+    at = 0
+    while at < length of bytes:
+        code = bytes[at]
+        more = 0
+        if code >= 240: more = 3
+        else if code >= 224: more = 2
+        else if code >= 192: more = 1
+        else if code >= 128: code = 1114112 end
+        if more > 0: code = bit.band(code, bit.shr(63, more)) end
+        at += 1
+        repeat more times:
+            b = bytes[at] otherwise 0
+            if b < 128 or b > 191:
+                code = 1114112
+                break
+            end
+            code = code * 64 + b - 128
+            at += 1
+        end
+        result += letter(code)
+    end
+    return result
+end
+
+# `low` is the place of the smaller byte in each pair, 0 or 1.
+to utf16(bytes, low):
+    result = ""
+    high = 0
+    for each n from 0 to math.floor(length of bytes / 2) - 1:
+        unit = bytes[n * 2 + low] + bytes[n * 2 + 1 - low] * 256
+        if high > 0 and unit >= 56320 and unit < 57344:
+            result += letter((high - 55296) * 1024 + unit - 56320 + 65536)
+            high = 0
+            continue
+        end
+        if high > 0: result += "�" end
+        high = 0
+        if unit >= 55296 and unit < 56320: high = unit else: result += letter(unit) end
+    end
+    if high > 0: result += "�" end
+    return result
+end
+
+example utf8("aß€😀".bytes()) is "aß€😀"
+example utf8([97, 195, 40, 255, 237, 160, 128, 226]) is "a�(���"
+example utf16([97, 0, 61, 216, 0, 222, 61, 216, 98, 0], 0) is "a😀�b"
+example utf16([0, 97, 216, 61], 1) is "a�"
+example varint([129, 0], 0) is [128, 2]
+example varint([255, 255, 255, 255, 255, 255, 255, 255, 255], 0) is [-1, 9]
+
+test "every table of the example":
+    all = tables(fs.read_bytes("tests/brush.sut"))
+    assert all.keys() is ["Node", "sqlite_sequence", "Variant", "MaterialFile", "Many", "odd (\"table\")"]
+    assert length of all["Many"] is 300
+    for each n from 0 to 299:
+        row = all["Many"][n]
+        assert row["id"] is n * 7 - 1000
+        assert row["whole"] is (n - 150) * bit.shl(1, n % 55)
+        assert row["part"] is (n - 150) / 8
+        assert row["word"] is "Füller {n} 筆"
+        assert row["bytes"] is [n % 256, 0, 255]
+        if n % 3 is 0: assert row["maybe"] is none else: assert row["maybe"] is "x" end
+    end
+    assert all["odd (\"table\")"] is [{"a, \"b\"": 1, "two words": 2.5, "c]": -3}]
+    # This column came after the first brush.
+    assert not all["Variant"][0].has("Added") and all["Variant"][1]["Added"] is 5
+end
+
+test "the brushes of the example":
+    found = read(fs.read_bytes("tests/brush.sut"))
+    assert found.name is "Tusche 墨 😀"
+    assert found.settings is {
+        "_PW_ID": 1, VariantID: 11, Opacity: 80, Size: 12.5, Shift: -3,
+        PressureGraph: [0, 0, 0.25, 0.5, 1, 1], TextureImage: "Papier 紙"
+    }
+    assert found.brushes.map(when(b): return b.name end) is ["Tusche 墨 😀", "Pencil"]
+    assert found.brushes[1].settings is {"_PW_ID": 2, VariantID: 12, Opacity: 100, Added: 5}
+    assert found.unknown is ["Riddle"]
+    assert found.closed is 1
+    assert length of found.tips is 1
+    tip = found.tips[0]
+    assert tip.slice(0, 8) is PNG and tip.slice(-8, -4) is [73, 69, 78, 68]
+    # The width tells the last picture from the one before it.
+    assert big(tip, 16, 4) is 40
+end
+
+# What `read` says about these bytes: "" if it can read them.
+to complaint(bytes):
+    try: read(bytes)
+    catch err: return err end
+    return ""
+end
+
+test "a broken file is refused":
+    whole = fs.read_bytes("tests/brush.sut")
+    for each size in [0, 15, 100, 511, 512, 513, 5000, length of whole - 1]:
+        assert "This is not a brush file: " is in complaint(whole.slice(0, size)), "{size} bytes"
+    end
+    random.seed(7)
+    noise = whole.slice(0, 100)
+    repeat 5000 times: noise.add(random.int(0, 255)) end
+    assert "This is not a brush file: " is in complaint(noise)
+    # A page that names itself as the next one.
+    circle = whole.slice(0)
+    circle[100] = 5
+    circle[103] = 0
+    circle[104] = 0
+    for each n from 0 to 3: circle[108 + n] = [0, 0, 0, 1][n] end
+    assert "page 1 is used twice" is in complaint(circle)
+    refused = 0
+    for each n from 0 to 399:
+        place = random.int(0, length of whole - 1)
+        # Half of them go where the pages keep their lengths and places.
+        if n % 2 is 0: place = math.floor(place / 512) * 512 + random.int(0, 12) end
+        before = whole[place]
+        whole[place] = random.int(0, 255)
+        why = complaint(whole)
+        assert why is "" or "This is not a brush file: " is in why, "byte {place}: {why}"
+        if why is not "": refused += 1 end
+        whole[place] = before
+    end
+    assert refused > 50
+end
+
+test "many false beginnings of a picture take no time":
+    blob = []
+    repeat 20000 times:
+        for each b in PNG: blob.add(b) end
+        for each b in [0, 0, 0, 8, 1, 1, 1, 1]: blob.add(b) end
+    end
+    assert last_picture(blob) is none
+end

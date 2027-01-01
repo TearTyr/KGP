@@ -1,0 +1,483 @@
+# The building blocks of a screen, in the manner of GPUI: a screen is a function that gives a
+# tree of boxes, and each box is set up by a chain of short words.
+#
+#   ui.div().row().gap(12).pad(24).bg(c.ground).children([
+#       ui.text("Start").font("title").size(24),
+#       ui.div().grow(),
+#       ui.icon("next").color(c.quiet)
+#   ]).on_press(when(): start() end)
+#
+# frame() measures and places the tree and gives one frame: flat lists of what to draw and of
+# what can be pressed. A painter draws it. This file knows nothing of Android, of a browser or
+# of a graphics card, and the painter knows nothing of rows, goals or drawings. After an event
+# the screen is described again; between events nothing runs.
+use math
+use "./metrics.kv"
+
+# What holds for the whole screen. `text` is how much larger the user wants all letters.
+const SCREEN = {wide: 400, high: 800, text: 1, lean: 0.4663}
+# How close the letters of a font stand, in parts of their size, and the height of its lines.
+const SPACING = {title: -0.03, loud: -0.055, plain: 0, strong: 0, name: -0.045}
+const LINES = {title: 1.12, loud: 1, plain: 1.42, strong: 1.42, name: 0.95}
+
+model Node:
+    kind
+    s = {}              # how it was set up
+    kids = []
+    box = [0, 0, 0, 0]  # where it is, after the layout: x, y, wide, high
+    known = {}          # heights that were worked out
+
+    to set(name, value):
+        self.s[name] = value
+        return self
+    end
+
+    # --- where things stand ---
+
+    to children(list):
+        for each n in list:
+            if n is not none: self.kids.add(n) end
+        end
+        return self
+    end
+    to row(): return self.set("row", true) end
+    to gap(n): return self.set("gap", n) end
+    to pad(n): return self.set("pad", [n, n, n, n]) end
+    # Above and below, and at the sides.
+    to pads(y, x): return self.set("pad", [y, x, y, x]) end
+    to padding(top, right, bottom, left): return self.set("pad", [top, right, bottom, left]) end
+    to width(n): return self.set("wide", n) end
+    to height(n): return self.set("high", n) end
+    to at_least(n): return self.set("least", n) end
+    # As high as this part of its width.
+    to ratio(n): return self.set("ratio", n) end
+    # Takes a share of the room that is left.
+    to grow(n = 1): return self.set("grow", n) end
+    # Across the direction: "stretch", "start", "middle" or "end".
+    to items(how): return self.set("items", how) end
+    # Along the direction: "start", "middle", "end" or "between".
+    to justify(how): return self.set("justify", how) end
+    # Not in line with the others, but at this place of its parent. `none` leaves a side open.
+    to absolute(left = none, top = none, right = none, bottom = none): return self.set("at", [left, top, right, bottom]) end
+    to cover(): return self.absolute(0, 0, 0, 0) end
+    # More than fits can be moved with a finger: "x" or "y".
+    to scroll(way): return self.set("scroll", way) end
+
+    # --- how they look ---
+
+    to bg(color): return self.set("bg", color) end
+    to border(width, color): return self.set("border", [width, color]) end
+    to line_above(color): return self.set("above", color) end
+    to line_below(color, thick = 1): return self.set("below", [color, thick]) end
+    to round(n): return self.set("round", n) end
+    # Sides that lean by the one angle.
+    to cut(left = true, right = true): return self.set("cut", [left, right]) end
+    to color(c): return self.set("color", c) end
+    to font(name): return self.set("font", name) end
+    to size(n): return self.set("size", n) end
+    to centered(): return self.set("centered", true) end
+    to contain(): return self.set("contain", true) end
+    to dim(part): return self.set("dim", part) end
+
+    # --- what they do ---
+
+    # The name by which the painter knows it again in the next frame.
+    to key(name): return self.set("key", name) end
+    to on_press(f): return self.set("press", f) end
+    to label(words): return self.set("label", words) end
+    # For a switch, or one of several: is it the chosen one?
+    # Only what lies between its two leaning sides is seen of what is in it. With a motion the
+    # opening moves, and what is in it stands still.
+    to mask(left = true, right = true): return self.set("mask", [left, right]) end
+    # Goes out of the way to the left while a finger is on what the app itself draws.
+    to aside(): return self.set("aside", true) end
+    to chosen(yes): return self.set("chosen", yes) end
+    to off(yes): return self.set("off", yes) end
+    # A finger that moves along it gives a part from 0 to 1.
+    to on_slide(part, f, way = "x"): return self.set("slide", [part, f, way]) end
+    # The phone's keyboard or its clock: "text", "number" or "time".
+    to on_input(kind, value, f): return self.set("input", [kind, value, f]) end
+    # How it comes when it was not there before, and how it goes. See the motions of the look.
+    to enter(motion, wait = 0): return self.set("enter", [motion, wait]) end
+    to leave(motion): return self.set("leave", motion) end
+    # When it stands elsewhere than before, it glides there. It needs a key.
+    to glide(): return self.set("glide", true) end
+end
+
+# One of two values.
+to pick(yes, a, b):
+    if yes: return a end
+    return b
+end
+
+to div(): return Node("box") end
+to text(words): return Node("text").set("words", "{words}") end
+to picture(name): return Node("picture").set("src", name) end
+# A place where the app itself draws, such as the sheet of a studio.
+to hole(name): return Node("hole").key(name) end
+# Lines through points, each [x, y, x, y, ...] on a field of `wide` times `high`.
+to strokes(lines, wide, high): return Node("strokes").set("lines", lines).set("field", [wide, high]) end
+
+to spaced(nodes, motion, step):
+    i = 0
+    for each n in nodes:
+        if n is not none:
+            n.enter(motion, i * step)
+            i += 1
+        end
+    end
+    return nodes
+end
+
+# --- letters ---
+
+to width_of(words, font, size):
+    widths = metrics.WIDTHS[font]
+    sum = 0
+    for each letter in words:
+        c = letter.code()
+        if c is at least 32 and c < 127:
+            sum += widths[c - 32]
+        else if c is at least 160 and c < 256:
+            sum += widths[c - 65]
+        else:
+            sum += pick(c > 11000, 1000, 600)
+        end
+    end
+    return (sum / 1000 + SPACING[font] * length of words) * size
+end
+
+to lines_of(words, font, size, most):
+    out = []
+    line = ""
+    for each word in words.split(" "):
+        longer = pick(line is empty, word, "{line} {word}")
+        if line is not empty and width_of(longer, font, size) > most + 0.5:
+            out.add(line)
+            line = word
+        else:
+            line = longer
+        end
+    end
+    out.add(line)
+    return out
+end
+
+to font_of(n): return n.s.get("font", "plain") end
+to size_of(n): return n.s.get("size", 16) * SCREEN.text end
+
+# --- layout ---
+
+to pad_of(n): return n.s.get("pad", [0, 0, 0, 0]) end
+to in_line(n): return n.kids.filter(when(k): return not k.s.has("at") end) end
+to gaps(n, count): return n.s.get("gap", 0) * math.max(0, count - 1) end
+
+# How wide it would like to be.
+to natural(n):
+    if n.s.has("wide"): return n.s.wide end
+    if n.kind is "text": return math.ceil(width_of(n.s.words, font_of(n), size_of(n)) * 100) / 100 end
+    p = pad_of(n)
+    out = 0
+    kids = in_line(n)
+    for each k in kids:
+        out = pick(n.s.has("row"), out + natural(k), math.max(out, natural(k)))
+    end
+    if n.s.has("row"): out += gaps(n, length of kids) end
+    return out + p[1] + p[3]
+end
+
+# The widths of what stands in a row. What grows shares the room; when there is too little,
+# the widest gives way.
+to shares(n, kids, room):
+    wide = kids.map(when(k): return pick(k.s.has("grow"), 0, natural(k)) end)
+    left = room - gaps(n, length of kids)
+    for each w in wide: left -= w end
+    grows = 0
+    for each k in kids: grows += k.s.get("grow", 0) end
+    for each i from 0 to length of kids - 1:
+        if left > 0 and grows > 0: wide[i] += left * kids[i].s.get("grow", 0) / grows end
+    end
+    if left < 0 and not n.s.has("scroll"):
+        widest = 0
+        for each i from 0 to length of kids - 1:
+            if wide[i] > wide[widest]: widest = i end
+        end
+        if kids is not empty: wide[widest] = math.max(0, wide[widest] + left) end
+    end
+    return wide
+end
+
+to across(n, k, room):
+    if n.s.get("items", "stretch") is "stretch" and not k.s.has("wide"): return room end
+    return math.min(natural(k), room)
+end
+
+to height_of(n, wide):
+    if n.s.has("high"): return n.s.high end
+    if n.s.has("ratio"): return wide * n.s.ratio end
+    id = "{wide}"
+    if not n.known.has(id): n.known[id] = math.max(n.s.get("least", 0), worked_out(n, wide)) end
+    return n.known[id]
+end
+
+to worked_out(n, wide):
+    if n.kind is "text":
+        return length of lines_of(n.s.words, font_of(n), size_of(n), wide) * line_height(n)
+    end
+    p = pad_of(n)
+    room = wide - p[1] - p[3]
+    kids = in_line(n)
+    out = 0
+    if n.s.has("row"):
+        w = shares(n, kids, room)
+        for each i from 0 to length of kids - 1: out = math.max(out, height_of(kids[i], w[i])) end
+    else:
+        for each k in kids: out += height_of(k, across(n, k, room)) end
+        out += gaps(n, length of kids)
+    end
+    return out + p[0] + p[2]
+end
+
+to line_height(n): return math.round(size_of(n) * LINES[font_of(n)]) end
+
+to place(n, x, y, wide, high):
+    n.box = [x, y, wide, high]
+    p = pad_of(n)
+    left = x + p[3]
+    top = y + p[0]
+    w = wide - p[1] - p[3]
+    h = high - p[0] - p[2]
+    kids = in_line(n)
+    is_row = n.s.has("row")
+    sizes = []
+    if is_row:
+        sizes = shares(n, kids, w)
+    else:
+        sizes = kids.map(when(k): return pick(k.s.has("grow") and n.s.get("scroll", "") is not "y", 0, height_of(k, across(n, k, w))) end)
+    end
+    free = pick(is_row, w, h) - gaps(n, length of kids)
+    for each v in sizes: free -= v end
+    if not is_row and free > 0:
+        grows = 0
+        for each k in kids: grows += k.s.get("grow", 0) end
+        if grows > 0:
+            for each i from 0 to length of kids - 1: sizes[i] += free * kids[i].s.get("grow", 0) / grows end
+            free = 0
+        end
+    end
+    at = pick(is_row, left, top)
+    how = n.s.get("justify", "start")
+    between = n.s.get("gap", 0)
+    if how is "middle": at += free / 2 end
+    if how is "end": at += free end
+    if how is "between" and length of kids > 1: between += math.max(0, free) / (length of kids - 1) end
+    items = n.s.get("items", "stretch")
+    for each i from 0 to length of kids - 1:
+        k = kids[i]
+        if is_row:
+            kh = pick(items is "stretch" and not k.s.has("high") and not k.s.has("ratio"), h, height_of(k, sizes[i]))
+            place(k, at, top + apart(items, h - kh), sizes[i], kh)
+        else:
+            kw = across(n, k, w)
+            place(k, left + apart(items, w - kw), at, kw, sizes[i])
+        end
+        at += sizes[i] + between
+    end
+    n.s.reach = at - between - pick(is_row, left, top) + pick(is_row, p[1] + p[3], p[0] + p[2])
+    for each k in n.kids:
+        if k.s.has("at"): place_free(k, x, y, wide, high) end
+    end
+end
+
+to apart(items, free):
+    if items is "middle": return free / 2 end
+    if items is "end": return free end
+    return 0
+end
+
+to place_free(k, x, y, wide, high):
+    a = k.s.at
+    w = math.min(natural(k), wide)
+    if a[0] is not none and a[2] is not none and not k.s.has("wide"): w = wide - a[0] - a[2] end
+    h = pick(a[1] is not none and a[3] is not none and not k.s.has("high"), high - (a[1] otherwise 0) - (a[3] otherwise 0), height_of(k, w))
+    left = pick(a[0] is not none, x + (a[0] otherwise 0), x + wide - w - (a[2] otherwise 0))
+    top = pick(a[1] is not none, y + (a[1] otherwise 0), y + high - h - (a[3] otherwise 0))
+    place(k, left, top, w, h)
+end
+
+# --- one frame ---
+
+# The words in it, for a screen reader and for tests.
+to words_of(n):
+    if n.s.has("label"): return n.s.label end
+    if n.kind is "text": return n.s.words end
+    return n.kids.map(words_of).filter(when(w): return w is not empty end).join(" ")
+end
+
+# What the painter draws (items), what moves together (groups), what can be pressed (taps),
+# and what is only read aloud (says). `actions` stays here: what a press does.
+to frame(root):
+    place(root, 0, 0, SCREEN.wide, SCREEN.high)
+    out = {items: [], groups: [{up: -1, key: "screen", first: 0, last: 0}], taps: [], says: [], holes: [], actions: {}}
+    draw(out, root, 0, -1)
+    out.groups[0].last = length of out.items
+    return out
+end
+
+to draw(out, n, group, tap):
+    s = n.s
+    x = n.box[0]
+    y = n.box[1]
+    w = n.box[2]
+    h = n.box[3]
+    g = group
+    if s.has("enter") or s.has("leave") or s.has("scroll") or s.has("glide") or s.has("mask") or s.has("aside"):
+        g = length of out.groups
+        new = {up: group, key: s.get("key", "{out.groups[group].key}/{g}"), box: n.box, first: length of out.items, last: 0}
+        if s.has("enter"): new.enter = s.enter end
+        if s.has("leave"): new.leave = s.leave end
+        if s.has("mask"):
+            # As sums of x and y * lean: the same for all points of one leaning line.
+            low = -100000
+            most = 100000
+            if s.mask[0]: low = x + (y + h) * SCREEN.lean end
+            if s.mask[1]: most = x + w + y * SCREEN.lean end
+            new.mask = [low, most]
+        end
+        if s.has("aside"): new.aside = true end
+        if s.has("glide"): new.glide = true end
+        if s.has("scroll"):
+            new.clip = true
+            new.scroll = s.scroll
+            new.most = math.max(0, s.reach - pick(s.scroll is "x", w, h))
+        end
+        out.groups.add(new)
+    end
+    t = tap
+    if s.has("press") or s.has("slide") or s.has("input"):
+        t = length of out.taps
+        name = words_of(n)
+        id = s.get("key", name)
+        while out.actions.has(id): id = "{id}+" end
+        out.actions[id] = s
+        new = {id: id, g: g, box: n.box, name: name}
+        if s.has("cut"): new.cut = s.cut.map(when(yes): return pick(yes, h * SCREEN.lean, 0) end) end
+        if s.has("chosen"): new.chosen = s.chosen end
+        if s.get("off", false): new.off = true end
+        if s.has("slide"): new.slide = s.slide[2] end
+        if s.has("input"): new.input = [s.input[0], "{s.input[1]}"] end
+        out.taps.add(new)
+    else if t is -1 and (n.kind is "text" or s.has("label")) and words_of(n) is not empty:
+        out.says.add({g: g, box: n.box, name: words_of(n), title: font_of(n) is in ["title", "loud", "name"]})
+    end
+    lean = s.get("cut", [false, false]).map(when(yes): return pick(yes, h * SCREEN.lean, 0) end)
+    if s.has("bg") or s.has("border"):
+        item = {k: "box", g: g, t: t, box: n.box, cut: lean, round: s.get("round", 0), fill: s.get("bg", none)}
+        if s.has("border"): item.border = s.border end
+        out.items.add(item)
+    end
+    if s.has("above"): out.items.add({k: "box", g: g, t: t, box: [x, y, w, 1], cut: [0, 0], round: 0, fill: s.above}) end
+    if s.has("below"): out.items.add({k: "box", g: g, t: t, box: [x, y + h - s.below[1], w, s.below[1]], cut: [0, 0], round: 0, fill: s.below[0]}) end
+    if n.kind is "text":
+        font = font_of(n)
+        size = size_of(n)
+        high = line_height(n)
+        i = 0
+        for each line in lines_of(s.words, font, size, w):
+            left = x + pick(s.has("centered"), (w - width_of(line, font, size)) / 2, 0)
+            out.items.add({k: "text", g: g, t: t, x: left, y: y + i * high + high / 2 + size * 0.35, words: line, font: font, size: size, space: SPACING[font] * size, color: s.get("color", "#888888")})
+            i += 1
+        end
+    else if n.kind is "picture":
+        out.items.add({k: "picture", g: g, t: t, box: n.box, cut: lean, src: s.src, contain: s.has("contain"), fill: s.get("color", none)})
+    else if n.kind is "strokes":
+        kx = w / s.field[0]
+        ky = h / s.field[1]
+        for each points in s.lines:
+            moved = []
+            for each i from 0 to length of points - 1: moved.add(pick(i % 2 is 0, x + points[i] * kx, y + points[i] * ky)) end
+            item = {k: "line", g: g, t: t, points: moved, width: s.get("thick", 1.6), colors: s.get("colors", [s.get("color", "#888888"), s.get("color", "#888888")])}
+            # How much of it is there: a part of a longer line that goes from one span to the next.
+            if s.has("part"):
+                item.part = s.part
+                item.span = s.span
+                item.key = s.key
+            end
+            out.items.add(item)
+        end
+    else if n.kind is "hole":
+        out.holes.add({key: s.key, box: n.box})
+        out.items.add({k: "hole", g: g, t: t, box: n.box})
+    end
+    if s.get("dim", 1) < 1: out.items[-1].dim = s.dim end
+    for each k in n.kids: draw(out, k, g, t) end
+    if g is not group: out.groups[g].last = length of out.items end
+end
+
+# --- shapes of lines ---
+
+# A curve as SVG writes it: a point, and then any number of times two handles and a point.
+to curve(p, steps = 22):
+    out = [p[0], p[1]]
+    for each part from 0 to (length of p - 2) / 6 - 1:
+        a = part * 6
+        for each i from 1 to steps:
+            t = i / steps
+            u = 1 - t
+            for each d from 0 to 1:
+                out.add(u * u * u * p[a + d] + 3 * u * u * t * p[a + 2 + d] + 3 * u * t * t * p[a + 4 + d] + t * t * t * p[a + 6 + d])
+            end
+        end
+    end
+    return out
+end
+
+to circle(x, y, r):
+    out = []
+    for each i from 0 to 20:
+        out.add(x + r * math.cos(i * math.PI / 10))
+        out.add(y + r * math.sin(i * math.PI / 10))
+    end
+    return out
+end
+
+# --- tests ---
+
+test "a row shares its room":
+    SCREEN.wide = 400
+    SCREEN.high = 800
+    a = div().width(50)
+    b = div().grow()
+    c = div().grow(3)
+    frame(div().row().gap(10).pad(20).children([a, none, b, c]))
+    # 400 points, 40 at the sides, 20 between, 50 taken: 290 are left.
+    assert [a.box[0], b.box[0], b.box[2], c.box[2]] is [20, 80, 72.5, 217.5]
+    assert b.box[3] is 760
+end
+
+test "a column, words that break, and what stands free":
+    SCREEN.wide = 400
+    SCREEN.high = 800
+    words = text("one two three four five six seven eight nine ten eleven twelve").size(20)
+    last = div().height(10).absolute(none, none, 0, 0).width(30)
+    frame(div().pad(10).items("start").children([words, last]))
+    assert words.box[2] <= 380
+    assert words.box[3] is 2 * line_height(words)
+    assert last.box is [370, 790, 30, 10]
+end
+
+test "a press finds what it does, by its words":
+    pressed = []
+    f = frame(div().children([div().on_press(when(): pressed.add("a") end).children([text("Start"), text("now")]), div().label("Start now").on_press(when(): pressed.add("b") end)]))
+    assert f.taps.map(when(t): return t.id end) is ["Start now", "Start now+"]
+    action = f.actions["Start now+"]
+    action.press()
+    assert pressed is ["b"]
+end
+
+test "what scrolls knows how far":
+    SCREEN.wide = 400
+    SCREEN.high = 800
+    f = frame(div().scroll("y").children([div().height(1000), div().height(100)]))
+    assert f.groups[1].most is 300
+end

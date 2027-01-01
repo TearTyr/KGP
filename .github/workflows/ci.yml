@@ -1,0 +1,42 @@
+name: CI
+
+# Every test on both kinds of processor: the pictures have to come out dot for dot the same.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The Kravo that KGP is built with. Change it on purpose.
+  KRAVO: 48a48a80906ec87e465c024df8131a3c155cc69d
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, ubuntu-24.04-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get Kravo
+        uses: actions/checkout@v7
+        with:
+          repository: TearTyr/Kravo
+          ref: ${{ env.KRAVO }}
+          path: kravo
+          persist-credentials: false
+
+      - name: Build Kravo
+        run: bash kravo/scripts/build.sh
+
+      - name: Layout, pictures, brush files
+        run: |
+          set -euo pipefail
+          for f in ui.kv tests/pictures.kv studio/sut.kv; do ./kravo/kravo test --allow-fs "$f"; done

@@ -1,0 +1,58 @@
+# Pictures that must come out dot for dot, on every kind of processor.
+#   kravo test --allow-fs tests/pictures.kv     compares
+#   kravo run tests/pictures.kv --allow-fs      draws them anew: look at them before you keep them
+use math
+use sys.fs
+use "../ui.kv"
+use "../paint.kv"
+use "../png.kv"
+
+const WIDE = 320
+const HIGH = 240
+
+# Every kind of shape.
+to shapes():
+    ui.SCREEN.wide = WIDE
+    ui.SCREEN.high = HIGH
+    d = when(x, y, w, h): return ui.div().absolute(x, y).width(w).height(h) end
+    wave = ui.strokes([ui.curve([4, 70, 30, -20, 60, 120, 96, 30])], 100, 100)
+    frame = ui.frame(ui.div().children([
+        d(16, 16, 80, 50).bg("#f0586c"),
+        d(112, 16, 80, 50).bg("#27161e").round(14).border(3, "#f5e9ec"),
+        d(208, 16, 96, 50).bg("#f5e9ec").cut(),
+        d(250, 30, 40, 40).round(20).border(2, "#c22f4b"),
+        # What is in it is seen only between two leaning edges.
+        d(16, 82, 130, 60).mask().children([ui.div().cover().bg("#7a4356"), d(40, 20, 200, 20).bg("#f5e9ec")]),
+        # And this only inside of its box.
+        d(160, 82, 50, 60).scroll("y").children([ui.div().height(200).width(90).round(30).bg("#f0586c")]),
+        wave.absolute(220, 76).width(90).height(70).set("thick", [2, 12]).set("colors", ["#f0586c", "#f5e9ec"]).set("part", 0.8).set("span", [0, 1]).key("wave")
+    ]))
+    # A ring that is half on its way to a square, without a seam between its pieces.
+    ring = {k: "mesh", g: 0, points: [], to: [], part: 0.5, colors: [], corners: []}
+    for each i from 0 to 31:
+        a = i * math.PI / 16
+        x = math.cos(a)
+        y = math.sin(a)
+        far = math.max(math.abs(x), math.abs(y))
+        for each r in [18, 40]:
+            ring.points.add(60 + x * r)
+            ring.points.add(190 + y * r)
+            ring.to.add(60 + x / far * r)
+            ring.to.add(190 + y / far * r)
+        end
+        ring.colors.add("#f0586c")
+        ring.colors.add("#7a4356")
+        for each k in [0, 1, 2, 1, 2, 3]: ring.corners.add((i * 2 + k) % 64) end
+    end
+    frame.items.add(ring)
+    frame.items.add({k: "mesh", g: 0, points: [130, 220, 300, 230, 220, 156], colors: ["#f0586c", "#f5e9ec", "#3b78b5"], corners: [0, 1, 2]})
+    return png.packed(paint.paint(frame, WIDE, HIGH, 2, "#160d11", ui.SCREEN.lean), WIDE * 2)
+end
+
+to here(): return ui.pick(fs.exists("tests"), "tests/", "") end
+
+fs.write_bytes(here() + "shapes.png", shapes())
+
+test "every shape looks as it did":
+    assert shapes() is fs.read_bytes(here() + "shapes.png")
+end

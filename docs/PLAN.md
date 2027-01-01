@@ -221,7 +221,7 @@ Rule for all files in the KGP repository but `hosts/`: no word about Android, wi
 
 | | Need | Why | When |
 |---|---|---|---|
-| L1 | **Packed lists**: 1, 2 or 4 bytes for each number | Frames, atlas, pictures. A full phone screen took 51 MB in a plain list (measured). Lists of `true`/`false` already take 1 byte, so the runtime knows the idea; `PLAN.md` H2 wants it anyway | K1 |
+| L1 | **Packed lists**: 1, 2 or 4 bytes for each number | Frames, atlas, pictures. A full phone screen took 51 MB in a plain list (measured). Lists of `true`/`false` already take 1 byte, so the runtime knows the idea; `PLAN.md` H2 wants it anyway | K13 |
 | L2 | Binary output, `sys.write_bytes(list)` | Sending frames | K4 |
 | L3 | `float` and more Android types in the DEX compiler | Touch positions are floats | K3 |
 | L4 | Names for arguments in calls with a dot: `ui.column(gap: 8)` | Refused today | K11 |
@@ -416,7 +416,7 @@ Each package fits one focused agent session or a few, ends with something that c
 | | Package | Size | Needs | Done when |
 |---|---|---|---|---|
 | **K0** | **The phone says yes.** *Mostly done:* DrawnDay opens on the Redmi Note 13 Pro 5G and its Kravo program answers | S, you | – | Still open: draw and keep a picture; does a reminder come the next morning; the Android version |
-| **K1** | **Frame and CPU painter**, shapes and meshes; `png.kv`; packed lists (L1) | L | – | A scene with every kind of shape becomes the same PNG on x86-64 and ARM64 |
+| **K1** | **Frame and CPU painter**, shapes and meshes; `png.kv`. *Built, see section 16* | L | – | A scene with every kind of shape becomes the same PNG on x86-64 and ARM64 |
 | **K2** | **Letters and outlines.** TrueType, kerning, atlas; cutting any outline into triangles; lines and tubes | L | K1 | A page of text in three sizes and a wavy tube look right and are kept as pictures to match |
 | **K3** | **DEX compiler** learns `float`, buffers and the OpenGL types | M | – | `android/tests.kv --names` accepts every new name; `dexdump` finds no fault |
 | **K4** | **Android surface.** `surface.kv`, both shaders translated from Kravo (L11), touch, binary frames (L2) | L | K1, K3 | In the emulator a tap changes the button, and the picture matches the CPU painter within a small tolerance |
@@ -438,7 +438,7 @@ Each package fits one focused agent session or a few, ends with something that c
 | | Package | Size | Needs | Done when |
 |---|---|---|---|---|
 | **K12** | **Intro, start menu and diary screens**, beside the web version, behind a setting | L | K8, K10 | The feature checklist is ticked but for the studio and the photo screen |
-| **K12b** | **Feature book** from Clip Studio's manual and your use of it; **brush reader** for `.sut` with the report | M | some of your `.sut` files | Each of your files gives a list of its settings, and you have marked what matters most |
+| **K12b** | **Feature book** from Clip Studio's manual and your use of it; **brush reader** for `.sut` with the report. *The reader is built, not yet tried on a real file* | M | some of your `.sut` files | Each of your files gives a list of its settings, and you have marked what matters most |
 | **K13** | **Studio engine:** brushes as data with all settings, color mixing, stabilizer, speed as pressure; tiles, layers, undo; CPU, then GPU | L, three times | K5, K12b | Five of your brushes look right to you beside Clip Studio's strokes; the delay under your finger is within the budget |
 | **K14** | **Studio screen**, wave 1 of section 9 | L | K9, K13 | You make a whole drawing with it and would do it again |
 | **K15** | **Photo screen, then switch over.** With an own JPEG reader and writer in Kravo, since an EXE cannot ask Android. Web pages go only after you used the new app for two weeks | M | K12, K14 | No WebView in the APK; the old diary opens unchanged; DrawnDay also runs as an EXE |
@@ -517,8 +517,12 @@ Each has a default, so nothing waits. Change any of them.
 
 ## 16. Where we stand
 
-- **Done:** the plan; the KGP repository; DrawnDay runs on the first real phone.
-- **Next:** the rest of K0 on the phone, then K1.
-- **Needed from the owner:** some `.sut` brushes for K12b, and the decisions in section 15 where the default does not fit.
+*1 January 2027.*
 
-No code of KGP exists yet. It begins with K1, when the owner says so.
+- **K1 is built.** `ui.kv` (the tree, layout and frame, which came from DrawnDay), `paint.kv` (the painter without a graphics card) and `png.kv`. The painter knows boxes with round corners or leaning sides, borders, pressed lines with changing colors, meshes with a color at each corner that turn into another form, and both kinds of clips. `tests/pictures.kv` draws all of it and compares it with `tests/shapes.png`, dot for dot; GitHub does that on x86-64 and on ARM64.
+- **Left for later, on purpose.** Packed lists (L1) moved from K1 to K13: a picture of a whole phone screen works without them, and the first thing that is too large is a drawing with many layers. Letters are not drawn yet (K2). Pictures are a plain color until there are readers for their files.
+- **The brush reader is built** (`studio/sut.kv`): the settings of each brush, the brush tips that lie open, and a list of what it did not understand. It was written from facts about the format, which [CSPBrushExtract](https://github.com/MorrowShore/CSPBrushExtract) also shows. That project is under the AGPL, so none of its code is here: translated code would put KGP under the same license. Nobody has tried the reader on a real brush yet.
+- **Found on the way:** Kravo crashed when it rounded a number that was whole already (`math.floor(20)`). Repaired in Kravo; `.github/workflows/ci.yml` names the version.
+- **DrawnDay still has its own copy** of `ui.kv` and `metrics.kv` in its folder `kgp`. Changes belong here from now on; its copy goes at K12.
+- **Next:** K2, letters and outlines. Then K3 and K4 bring the picture onto the phone without a web page.
+- **Needed from the owner:** some `.sut` brushes, the rest of K0 on the phone, and the decisions in section 15 where the default does not fit.

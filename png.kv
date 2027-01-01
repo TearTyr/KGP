@@ -1,0 +1,43 @@
+# Writes a picture as a PNG file. A dot is one number: red * 65536 + green * 256 + blue.
+use zip
+use math
+
+to four(n): return [math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256] end
+
+to chunk(out, name, data):
+    for each b in four(length of data): out.add(b) end
+    body = name.bytes()
+    for each b in data: body.add(b) end
+    for each b in body: out.add(b) end
+    for each b in four(zip.crc(body)): out.add(b) end
+end
+
+to packed(dots, wide):
+    high = math.floor(length of dots / wide)
+    rows = []
+    a = 1
+    b = 0
+    for each y from 0 to high - 1:
+        rows.add(0)
+        b = (b + a) % 65521
+        for each x from 0 to wide - 1:
+            dot = dots[y * wide + x]
+            for each v in [math.floor(dot / 65536), math.floor(dot / 256) % 256, dot % 256]:
+                rows.add(v)
+                a = (a + v) % 65521
+                b = (b + a) % 65521
+            end
+        end
+    end
+    data = [120, 156]
+    for each v in zip.packed(rows): data.add(v) end
+    for each v in four(b * 65536 + a): data.add(v) end
+    head = four(wide)
+    for each v in four(high): head.add(v) end
+    for each v in [8, 2, 0, 0, 0]: head.add(v) end
+    out = [137, 80, 78, 71, 13, 10, 26, 10]
+    chunk(out, "IHDR", head)
+    chunk(out, "IDAT", data)
+    chunk(out, "IEND", [])
+    return out
+end

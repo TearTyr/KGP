@@ -1,0 +1,263 @@
+# The painter without a graphics card: draws a frame (ui.kv) into a list of dots. It decides how
+# every shape looks; painters on a graphics card have to come out the same.
+# A frame stands still here: what moves is at its end.
+use math
+
+const FREE = 1000000
+
+# --- one dot ---
+
+to digit(c):
+    n = c.code()
+    if n > 96: return n - 87 end
+    if n > 64: return n - 55 end
+    return n - 48
+end
+
+# "#rrggbb" as three numbers.
+to rgb(text): return [1, 3, 5].map(when(i): return digit(text[i]) * 16 + digit(text[i + 1]) end) end
+
+to part_of(v): return math.min(1, math.max(0, v)) end
+
+# Puts a color on a dot that it covers in part (0 to 1).
+to lay(page, i, color, there):
+    if there <= 0: return none end
+    dot = page.dots[i]
+    r = math.floor(dot / 65536)
+    g = math.floor(dot / 256) % 256
+    b = dot % 256
+    r = math.floor(r + (color[0] - r) * there + 0.5)
+    g = math.floor(g + (color[1] - g) * there + 0.5)
+    b = math.floor(b + (color[2] - b) * there + 0.5)
+    page.dots[i] = r * 65536 + g * 256 + b
+end
+
+# --- where something may be drawn ---
+
+# What is seen of each group: a box, and two leaning edges as sums of x and y * lean.
+to windows(groups):
+    out = []
+    for each g in groups:
+        up = {box: [-FREE, -FREE, FREE, FREE], edge: [-FREE, FREE]}
+        if g.up is at least 0: up = out[g.up] end
+        room = up.box.slice(0)
+        edge = up.edge.slice(0)
+        if g.has("mask") or g.has("scroll"):
+            room[1] = math.max(room[1], g.box[1])
+            room[3] = math.min(room[3], g.box[1] + g.box[3])
+        end
+        if g.has("scroll"):
+            room[0] = math.max(room[0], g.box[0])
+            room[2] = math.min(room[2], g.box[0] + g.box[2])
+        end
+        if g.has("mask"):
+            edge[0] = math.max(edge[0], g.mask[0])
+            edge[1] = math.min(edge[1], g.mask[1])
+        end
+        out.add({box: room, edge: edge})
+    end
+    return out
+end
+
+# How much of a dot is seen. x and y are points, `sharp` is how many dots a point has.
+to seen(page, w, x, y):
+    s = page.sharp
+    b = w.box
+    there = part_of((x - b[0]) * s + 0.5) * part_of((y - b[1]) * s + 0.5) * part_of((b[2] - x) * s + 0.5) * part_of((b[3] - y) * s + 0.5)
+    if w.edge[0] is -FREE and w.edge[1] is FREE: return there end
+    q = x + y * page.lean
+    k = s / math.sqrt(1 + page.lean * page.lean)
+    return there * part_of((q - w.edge[0]) * k + 0.5) * part_of((w.edge[1] - q) * k + 0.5)
+end
+
+# Calls f(index, x, y, how much is seen) for each dot that a shape may touch.
+to each_dot(page, w, left, top, right, low, f):
+    s = page.sharp
+    x1 = math.max(0, math.floor(math.max(left, w.box[0]) * s) - 1)
+    y1 = math.max(0, math.floor(math.max(top, w.box[1]) * s) - 1)
+    x2 = math.min(page.wide - 1, math.ceil(math.min(right, w.box[2]) * s))
+    y2 = math.min(page.high - 1, math.ceil(math.min(low, w.box[3]) * s))
+    for each j from y1 to y2:
+        y = (j + 0.5) / s
+        for each i from x1 to x2:
+            x = (i + 0.5) / s
+            there = seen(page, w, x, y)
+            if there > 0: f(j * page.wide + i, x, y, there) end
+        end
+    end
+end
+
+# --- shapes ---
+
+# How far a point is inside of a box with round corners or leaning sides.
+to inside(x, y, w, h, cut, round):
+    if round > 0:
+        a = math.abs(x - w / 2) - w / 2 + round
+        b = math.abs(y - h / 2) - h / 2 + round
+        c = math.max(a, 0)
+        d = math.max(b, 0)
+        return round - math.sqrt(c * c + d * d) - math.min(math.max(a, b), 0)
+    end
+    left = x
+    right = w - x
+    if cut[0] is not 0: left = (x - cut[0] * (1 - y / h)) * h / math.sqrt(h * h + cut[0] * cut[0]) end
+    if cut[1] is not 0: right = (w - cut[1] * y / h - x) * h / math.sqrt(h * h + cut[1] * cut[1]) end
+    return math.min(math.min(left, right), math.min(y, h - y))
+end
+
+to box(page, w, item, dim):
+    b = item.box
+    if b[2] <= 0 or b[3] <= 0: return none end
+    fill = none
+    if item.fill is not none: fill = rgb(item.fill) end
+    thick = 0
+    line = none
+    if item.has("border"):
+        thick = item.border[0]
+        line = rgb(item.border[1])
+    end
+    s = page.sharp
+    each_dot(page, w, b[0], b[1], b[0] + b[2], b[1] + b[3], when(i, x, y, there):
+        d = inside(x - b[0], y - b[1], b[2], b[3], item.cut, item.get("round", 0))
+        there *= part_of(d * s + 0.5) * dim
+        within = 1
+        if thick > 0: within = part_of((d - thick) * s + 0.5) end
+        # Side by side on one dot, so that the ground does not shine through between them.
+        if fill is none:
+            lay(page, i, line otherwise [0, 0, 0], there * (1 - within))
+        else if within is 1:
+            lay(page, i, fill, there)
+        else:
+            lay(page, i, [0, 1, 2].map(when(k): return line[k] + (fill[k] - line[k]) * within end), there)
+        end
+    end)
+end
+
+# A line of short pieces with round ends.
+to stroke(page, w, item, dim):
+    p = item.points
+    n = length of p / 2 - 1
+    colors = item.colors.map(rgb)
+    there_is = n
+    if item.has("part"): there_is = n * part_of((item.part - item.span[0]) / (item.span[1] - item.span[0])) end
+    color_at = when(t):
+        # Names of their own: one of the function around this would be changed there.
+        from = math.min(length of colors - 2, math.floor(t * (length of colors - 1)))
+        share = t * (length of colors - 1) - from
+        return [0, 1, 2].map(when(k): return colors[from][k] + (colors[from + 1][k] - colors[from][k]) * share end)
+    end
+    half_at = when(t):
+        if item.width is not a list: return item.width / 2 end
+        # A pen that is pressed: thin, thick, thin.
+        return (item.width[0] + (item.width[1] - item.width[0]) * math.sin(math.PI * math.min(1, math.pow(t, 0.7)))) / 2
+    end
+    s = page.sharp
+    for each i from 0 to math.ceil(there_is) - 1:
+        f = math.min(1, there_is - i)
+        ax = p[i * 2]
+        ay = p[i * 2 + 1]
+        dx = (p[i * 2 + 2] - ax) * f
+        dy = (p[i * 2 + 3] - ay) * f
+        far = math.max(0.000001, dx * dx + dy * dy)
+        # Half of the thickness at both ends of this piece.
+        from_half = half_at(i / n)
+        to_half = half_at((i + f) / n)
+        half = math.max(from_half, to_half)
+        one = color_at(i / n)
+        two = color_at((i + f) / n)
+        each_dot(page, w, math.min(ax, ax + dx) - half, math.min(ay, ay + dy) - half, math.max(ax, ax + dx) + half, math.max(ay, ay + dy) + half, when(at, x, y, there):
+            t = part_of(((x - ax) * dx + (y - ay) * dy) / far)
+            a = x - ax - dx * t
+            b = y - ay - dy * t
+            there *= part_of((from_half + (to_half - from_half) * t - math.sqrt(a * a + b * b)) * s + 0.5) * dim
+            if there > 0: lay(page, at, [0, 1, 2].map(when(k): return one[k] + (two[k] - one[k]) * t end), there) end
+        end)
+    end
+end
+
+# Triangles with a color at each corner: {k: "mesh", points, colors, corners (three for each
+# triangle)}. With `to` (as many points) and `part` it is on its way to another form.
+# Four samples for each dot, where graphics cards have them. So neighbors leave no seam, and
+# what comes later lies above.
+const SAMPLES = [0.375, 0.125, 0.875, 0.375, 0.125, 0.625, 0.625, 0.875]
+
+to mesh(page, w, item, dim):
+    p = item.points
+    if item.has("to"): p = mixed(p, item.to, item.part) end
+    colors = item.colors.map(rgb)
+    s = page.sharp
+    # shortcut: room for the whole page and not for the mesh alone, when a scene has many meshes
+    hits = {}
+    c = item.corners
+    for each t from 0 to length of c / 3 - 1:
+        k = [c[t * 3], c[t * 3 + 1], c[t * 3 + 2]]
+        x = k.map(when(i): return p[i * 2] * s end)
+        y = k.map(when(i): return p[i * 2 + 1] * s end)
+        area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+        if area is not 0:
+            for each j from math.max(0, math.floor(least(y))) to math.min(page.high - 1, math.floor(most(y))):
+                for each i from math.max(0, math.floor(least(x))) to math.min(page.wide - 1, math.floor(most(x))):
+                    for each q from 0 to 3:
+                        px = i + SAMPLES[q * 2]
+                        py = j + SAMPLES[q * 2 + 1]
+                        a = ((x[1] - px) * (y[2] - py) - (x[2] - px) * (y[1] - py)) / area
+                        b = ((x[2] - px) * (y[0] - py) - (x[0] - px) * (y[2] - py)) / area
+                        if a is at least 0 and b is at least 0 and a + b is at most 1:
+                            at = j * page.wide + i
+                            id = "{at}"
+                            if not hits.has(id): hits[id] = [at, none, none, none, none] end
+                            hits[id][q + 1] = [0, 1, 2].map(when(v): return colors[k[0]][v] * a + colors[k[1]][v] * b + colors[k[2]][v] * (1 - a - b) end)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for each id in hits:
+        hit = hits[id].slice(1).filter(when(one): return one is not none end)
+        n = length of hit
+        at = hits[id][0]
+        sum = [0, 1, 2].map(when(v):
+            total = 0
+            for each one in hit: total += one[v] end
+            return total / n
+        end)
+        there = seen(page, w, (at % page.wide + 0.5) / s, (math.floor(at / page.wide) + 0.5) / s)
+        lay(page, at, sum, n / 4 * there * dim)
+    end
+end
+
+to mixed(a, b, part):
+    out = []
+    for each i from 0 to length of a - 1: out.add(a[i] + (b[i] - a[i]) * part) end
+    return out
+end
+to least(list): return math.min(list[0], math.min(list[1], list[2])) end
+to most(list): return math.max(list[0], math.max(list[1], list[2])) end
+
+# --- a whole frame ---
+
+# `wide` and `high` in points. Gives the dots, `wide * sharp` in a row.
+to paint(frame, wide, high, sharp, ground, lean):
+    c = rgb(ground)
+    page = {wide: math.round(wide * sharp), high: math.round(high * sharp), sharp: sharp, lean: lean, dots: []}
+    repeat page.wide * page.high times: page.dots.add(c[0] * 65536 + c[1] * 256 + c[2]) end
+    seen_of = windows(frame.groups)
+    for each item in frame.items:
+        w = seen_of[item.g]
+        dim = item.get("dim", 1)
+        match item.k:
+            "box" -> box(page, w, item, dim)
+            "line" -> stroke(page, w, item, dim)
+            "mesh" -> mesh(page, w, item, dim)
+            # shortcut: a picture is its color until there are readers for its files (K13, K15)
+            "picture" -> picture(page, w, item, dim)
+            default -> none
+        end
+    end
+    return page.dots
+end
+
+to picture(page, w, item, dim):
+    if item.fill is not none: box(page, w, item, dim) end
+end

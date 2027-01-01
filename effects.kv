@@ -70,6 +70,48 @@ const TONE = "vec4 look(vec2 at) \{
   return vec4((c - .5) * N(1) + .5 + N(2), 1);
 \}"
 
+# Light that streams away from a place: each dot gathers what is bright on its way there.
+const RAYS = "vec4 look(vec2 at) \{
+  vec2 way = (vec2(N(0), N(1)) - at) * N(2) / 24.;
+  vec2 p = at + way * chance(at);
+  vec3 sum = vec3(0);
+  float w = 1.;
+  for (int i = 0; i < 24; i++) \{
+    sum += w * max(last(p).rgb - N(3), 0.);
+    w *= .93;
+    p += way;
+  \}
+  return vec4(sum / 11., 1);
+\}"
+const ZOOM = "vec4 look(vec2 at) \{
+  vec2 way = (vec2(N(0), N(1)) - at) * N(2) / 12.;
+  vec2 p = at + way * (chance(at) - .5);
+  vec3 sum = vec3(0);
+  for (int i = 0; i < 12; i++) \{ sum += last(p).rgb; p += way; \}
+  return vec4(sum / 12., 1);
+\}"
+const SHOCK = "vec4 look(vec2 at) \{
+  vec2 d = (at - vec2(N(0), N(1))) * points;
+  float far = length(d) + .001, k = (far - N(2)) / N(3);
+  return last(at - d / far * N(4) * exp(-k * k) / points);
+\}"
+const RASTER = "vec4 look(vec2 at) \{
+  mat2 turn = mat2(.7071, .7071, -.7071, .7071);
+  vec2 p = turn * (at * points) / N(0), cell = floor(p) + .5;
+  vec3 c = last(transpose(turn) * cell * N(0) / points).rgb, own = last(at).rgb;
+  float dark = 1. - dot(c, vec3(.2126, .7152, .0722));
+  float there = smoothstep(.06, -.06, length(p - cell) - .72 * sqrt(dark));
+  return vec4(mix(own, mix(vec3(N(2), N(3), N(4)), c, there), N(1)), 1);
+\}"
+# Rows of the picture tear to the side and hold their last dot, as a worn tape does.
+const TEAR = "vec4 look(vec2 at) \{
+  float row = floor(at.y * points.y / 7.), wide = floor(at.y * points.y / 58.);
+  float on = step(1. - N(0), chance(vec2(row, N(1)))) * step(.35, chance(vec2(wide, N(1) + 3.)));
+  float from = chance(vec2(wide, N(1) + 5.));
+  float x = at.x < from ? at.x : mix(at.x, from + floor((at.x - from) * 9.) / 60., on);
+  return last(vec2(x - on * N(0) * .12 * (chance(vec2(row, 9.)) - .3), at.y));
+\}"
+
 # `smaller`: on a picture so many times less wide and high.
 to own(source, numbers = [], smaller = 1): return [{source: source, numbers: numbers, smaller: smaller}] end
 
@@ -95,6 +137,26 @@ to grain(much, turn): return own(GRAIN, [much, turn]) end
 
 to mosaic(size): return own(MOSAIC, [size]) end
 
+# Light from what is brighter than `from`, streaming away from the place x, y (0 to 1 each): how
+# much, and how far it reaches. It starts from the scene, so it stands before other effects.
+to rays(x, y, much, reach = 0.8, from = 0.5):
+    out = own(RAYS, [x, y, reach, from], 4)
+    out.add(own(ADD, [much])[0])
+    return out
+end
+
+# The picture rushes towards x, y: 0 stands, 0.3 is very fast.
+to zoom(x, y, much): return own(ZOOM, [x, y, much]) end
+
+# A ring around x, y that bends what is under it: how large and how wide it is, and how strong, in points.
+to shock(x, y, large, wide, strong): return own(SHOCK, [x, y, large, wide, strong]) end
+
+# Printed in dots of this size on paper of this color. 0 leaves the picture as it is, 1 is only dots.
+to raster(size, much = 1, paper = [1, 1, 1]): return own(RASTER, [size, much, paper[0], paper[1], paper[2]]) end
+
+# Another `turn` tears at other places.
+to tear(much, turn): return own(TEAR, [much, turn]) end
+
 # 1, 1 and 0 change nothing. Color 0 is gray.
 to tone(color, contrast, light): return own(TONE, [color, contrast, light]) end
 
@@ -117,6 +179,7 @@ test "an effect is a list of steps, and each has its numbers":
     assert blur(20).map(when(s): return s.numbers end) is [[20, 0, 0], [0, 20, 0]]
     assert length of glow(1) is 3
     assert glow(0.5)[2].numbers is [0.5]
+    assert rays(0.5, 0.4, 1).map(when(s): return s.smaller end) is [4, 1]
 end
 
 test "a size is written as the driver wants it":

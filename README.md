@@ -3,7 +3,7 @@
 Screens, motion graphics and drawing for [Kravo](https://github.com/TearTyr/Kravo), written in Kravo and nothing else.
 One program becomes an Android app or a Windows EXE, with no HTML, CSS or JavaScript, no Kotlin and no game engine. Its model is GPUI, which draws the editor Zed.
 
-**Status, 1 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. [examples/pages](examples/pages/main.kv) is an app of pages: a list that a finger moves, and pages that come and go. [examples/intro](examples/intro/scene.kv) is a first draft of the intro of Drawnday: a thread winds into the name, blades rush out of a tunnel, and its last shapes are the menu. Nobody has run them on a real phone yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
+**Status, 1 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. [examples/pages](examples/pages/main.kv) is an app of pages: a list that a finger moves, and pages that come and go. [examples/intro](examples/intro/scene.kv) is a draft of the intro of Drawnday: a thread winds into the name, blades and light rush out of a tunnel, and its last shapes are the menu. Nobody has run them on a real phone yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## What it is for
 

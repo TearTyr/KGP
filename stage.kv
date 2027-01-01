@@ -30,7 +30,7 @@ const BEFORE = -2           # for `stand`: the frame before, which lies still
 const SLIP = 9              # a finger that moved less has pressed
 const ASIDE = 0.9           # how much of what steps aside is gone
 const ASIDE_MS = 160
-const BACK_MS = 450         # so long after the finger has gone it comes back
+const BACK_MS = 250         # so long after the finger has gone it comes back
 
 model Stage:
     wide = 400
@@ -525,7 +525,7 @@ to app(answer):
         draw: when(time, work):
             now.time = time
             p = s.picture(time, work)
-            return {frame: p, ground: s.frame.ground, moving: s.moving}
+            return {frame: p, ground: s.frame.ground, moving: s.moving, bars: s.frame.get("bars", "light")}
         end,
         back: when():
             f = answer({do: "back"}, now.time)

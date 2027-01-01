@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: 7038fcfb9fae75d25fb7e543fee8a3e06070f21d
+  KRAVO: 687eb2075d77d174a0db7d3bd43ea416dd024679
 
 jobs:
   tests:
@@ -39,7 +39,7 @@ jobs:
       - name: Layout, letters, pictures, movement, brush files
         run: |
           set -euo pipefail
-          for f in ui.kv font.kv motion.kv stage.kv effects.kv wire.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
+          for f in ui.kv font.kv motion.kv stage.kv effects.kv wire.kv examples/intro/scene.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
             echo "$f"; ./kravo/kravo test --allow-fs "$f"
           done
 
@@ -70,6 +70,7 @@ jobs:
           ./kravo/apk key "$RUNNER_TEMP/kgp.key"
           ./kravo/apk build examples/first --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o KGP.apk
           ./kravo/apk build examples/pages --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o pages.apk
+          ./kravo/apk build examples/intro --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o intro.apk
           ./kravo/kravo build tests/screen.kv -o look --allow-fs
 
       - name: Start a phone
@@ -174,6 +175,19 @@ jobs:
               if look "22 13 17" moved && page "122 67 86" second; then good=yes; fi
             fi
           fi
+          # The intro of Drawnday: it has to end as the menu, and a press plays it again.
+          if [ -n "$good" ]; then
+            good=
+            adb install intro.apk
+            adb shell am force-stop app.kgp.pages
+            adb shell am start -W -n app.kgp.intro/kravo.Screen
+            if look "2[2-9] 1[3-7] [12][0-9]" menu; then
+              good=yes
+              read -r _ a b _ _ <<< "$(grep '^button' screen/now.txt)"
+              adb shell "input tap $a $b; sleep 1; screencap -p /data/local/tmp/i.png"
+              adb exec-out cat /data/local/tmp/i.png > screen/play.png
+            fi
+          fi
           adb logcat -d -v brief > screen/log2.txt
           rm -f screen/now.raw
           if [ -z "$good" ]; then
@@ -183,7 +197,7 @@ jobs:
             exit 1
           fi
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log2.txt; then exit 1; fi
-          for p in intro light moved second; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
+          for p in intro light moved second play menu; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi
 
       - name: Keep the app and the pictures of the phone
@@ -194,5 +208,6 @@ jobs:
           path: |
             KGP.apk
             pages.apk
+            intro.apk
             screen/
           if-no-files-found: ignore

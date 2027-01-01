@@ -4,16 +4,21 @@
 #   surface.run({
 #       size: when(page, dark, time): ... end,         the sheet (paint.sheet); also when it turns
 #       touch: when(what, x, y, time): ... end,        0 down, 1 up, 2 moves, 3 taken away
-#       draw: when(time, work): return {frame, ground, moving, effects} end,
+#       draw: when(time, work): return {frame, ground, moving, effects, bars} end,
 #                                                      `work`: what the last one took; effects.kv
+#                                                      `bars`: "dark" or "light" symbols in Android's bars
 #       back: when(): return true end                  true leaves the app
 #   })
+#
+# The sheet is the whole screen. `ui.SCREEN.edges` says how much of it lies under Android's bars and
+# the keyboard: left, top, right, bottom. Draw there, but put nothing there that is read or pressed.
 #
 # Times are in milliseconds, places in points. While `moving` is true the next picture is asked
 # for as soon as the last one stands. Else nothing runs until something happens.
 use sys
 use json
 use math
+use "./ui.kv"
 use "./gpu.kv"
 use "./paint.kv"
 use "./letters.kv"
@@ -23,13 +28,14 @@ use "./effects.kv"
 const LOOKS = 32                        # as many effects as the phone keeps
 
 to run(app):
-    now = {page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0, looks: {}}
+    now = {page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0, looks: {}, edges: [0, 0, 0, 0], dark: false, bars: ""}
     while true:
         line = sys.read_line()
         if line is none: return none end
         m = json.parse(line)
         match m[0]:
             "size" -> begin(app, now, m)
+            "edges" -> edged(app, now, m)
             "touch" -> touch(app, now, m)
             "tick" -> tick(now, m)
             "back" -> back(app, now)
@@ -49,7 +55,22 @@ to begin(app, now, m):
     now.waiting = false
     now.changed = true
     print "gpu {json.stringify(["start", gpu.POINTS, gpu.PIECE, letters.SIDE])}"
-    app.size(now.page, math.floor(m[4] / 16) % 4 is 2, now.time)
+    now.dark = math.floor(m[4] / 16) % 4 is 2
+    now.bars = ""
+    sized(app, now)
+end
+
+# The bars or the keyboard came or went. This may be told before the size.
+to edged(app, now, m):
+    if now.edges is m.slice(1): return none end
+    now.edges = m.slice(1)
+    now.changed = true
+    if now.page is not none: sized(app, now) end
+end
+
+to sized(app, now):
+    ui.SCREEN.edges = now.edges.map(when(n): return n / now.page.sharp end)
+    app.size(now.page, now.dark, now.time)
 end
 
 to touch(app, now, m):
@@ -81,6 +102,11 @@ to show_(app, now):
     end
     for each l in now.shelf.fresh: print "gpu [\"letters\",{l.x},{l.y},{l.wide},{l.high},\"{wire.bytes(l.dots)}\"]" end
     now.shelf.fresh = []
+    bars = p.get("bars", now.bars)
+    if bars is not now.bars:
+        now.bars = bars
+        print "gpu [\"bars\",{bars is "dark"}]"
+    end
     steps = []
     for each e in p.get("effects", []):
         for each s in e: steps.add(step(now, s)) end

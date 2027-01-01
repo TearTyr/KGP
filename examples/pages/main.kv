@@ -60,7 +60,8 @@ end
 
 to frame(app):
     if app.row is 0: shown = home(app) else: shown = page(app) end
-    f = ui.frame(ui.div().children([shown]))
+    edge = ui.SCREEN.edges
+    f = ui.frame(ui.div().padding(edge[1], edge[2], edge[3], edge[0]).children([ui.div().grow().children([shown])]))
     f.ground = GROUND
     f.motions = MOTIONS
     return f

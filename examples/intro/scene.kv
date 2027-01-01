@@ -1,0 +1,402 @@
+# The intro of Drawnday: a thread winds into the name, blades rush out from behind it, a hand
+# scribbles over all that, and its last shapes are the menu. Every moment depends on the time
+# alone, so any of them can be drawn and looked at without a phone.
+use math
+use "../../ui.kv"
+use "../../motion.kv"
+use "../../effects.kv"
+
+const INK = "#160d11"
+const PAPER = "#f7f3ef"
+const ROSE = "#f0586c"
+const BLUE = "#2b1bff"
+const QUIET = "#b89aa4"
+const DIM = "#4a2c38"
+
+# When what begins, in milliseconds.
+const BURST = 820
+const SCRIBBLE = 1060
+const TURN = 1900                       # paper turns to night
+const MENU = 2080
+const DONE = 3100                       # from here on nothing moves
+
+const MENU_WORDS = ["Draw", "Continue", "Take a photo", "Choose a file"]
+const NOISE = "#%&/<>+*=?0123456789"
+
+# Each letter as the way of a pen: how wide, and its lines, one point high. Corners are cut.
+const LETTERS = {
+    D: [0.8, [[0, 1, 0, 0, 0.52, 0, 0.8, 0.28, 0.8, 0.72, 0.52, 1, 0, 1]]],
+    R: [0.8, [[0, 1, 0, 0, 0.62, 0, 0.8, 0.18, 0.8, 0.4, 0.62, 0.58, 0, 0.58], [0.4, 0.58, 0.8, 1]]],
+    A: [0.84, [[0, 1, 0.34, 0, 0.5, 0, 0.84, 1], [0.13, 0.66, 0.71, 0.66]]],
+    W: [1, [[0, 0, 0.24, 1, 0.5, 0.3, 0.76, 1, 1, 0]]],
+    N: [0.78, [[0, 1, 0, 0, 0.78, 1, 0.78, 0]]],
+    Y: [0.84, [[0, 0, 0.42, 0.52, 0.84, 0], [0.42, 0.52, 0.42, 1]]]
+}
+const GAP = 0.24                        # between two letters
+const BOLD = 0.17                       # the thickness at the end, as a part of the height
+const ROWS = ["DRAWN", "DAY"]
+
+# How high the first word of the menu is, and each other one; and the least room under the name.
+const SLAB = 96
+const ROW = 62
+const UNDER = 72
+
+# A number from 0 to 1 that looks as if it were thrown, and is the same each time.
+to chance(n):
+    v = math.sin(n * 12.9898 + 4.1) * 43758.5453
+    return v - math.floor(v)
+end
+
+# --- where things are ---
+
+to wide_of(word):
+    n = -GAP
+    for each c in word: n += LETTERS[c][0] + GAP end
+    return n
+end
+
+# The name fills the width with both of its words, if the menu still has room below it.
+to places(wide, high):
+    edge = ui.SCREEN.edges
+    # How high it all is for each point of its width.
+    parts = ROWS.map(when(word): return 1 / (wide_of(word) + BOLD) end)
+    for_one = parts[0] * 1.36 + parts[1]
+    free = high - edge[1] - edge[3] - 36 - UNDER - SLAB - 3 * ROW - 40
+    room = math.min(math.min(wide - 56, 460), free / for_one)
+    tall = parts.map(when(n): return n * room end)
+    between_ = tall[0] * 0.36
+    all = for_one * room
+    return {
+        wide: wide, high: high, left: (wide - room) / 2, room: room, tall: tall, between: between_, all: all,
+        first: high * 0.44 - all / 2, last: edge[1] + math.max(36, (high - edge[1] - edge[3]) * 0.05),
+        middle: [wide / 2, high * 0.44], lean: ui.SCREEN.lean, edge: edge
+    }
+end
+
+to top_of(p, t): return motion.between(p.first, p.last, motion.at(t, TURN + 60, 620, "snap")) end
+
+# --- the name ---
+
+# A letter comes as lines that end far outside on the right, and winds up into its form.
+# Then it grows from a hair to its full weight.
+to name_(p, t, g, color):
+    out = []
+    top = top_of(p, t)
+    n = 0
+    for each r from 0 to 1:
+        h = p.tall[r]
+        thick = motion.between(1.8, h * BOLD, motion.at(t, TURN - 60 + r * 90, 560, "bounce"))
+        x = p.left + h * BOLD / 2
+        for each c in ROWS[r]:
+            come = motion.at(t, 90 + n * 65, 560, "snap")
+            if come > 0:
+                far = 1 + (1 - come) * 26
+                for each way in LETTERS[c][1]:
+                    points = []
+                    for each i from 0 to length of way / 2 - 1:
+                        points.add(x + way[i * 2] * h * far)
+                        points.add(top + h * BOLD / 2 + way[i * 2 + 1] * h * (1 - BOLD))
+                    end
+                    out.add(line(g, points, thick, color, color))
+                end
+            end
+            x += (LETTERS[c][0] + GAP) * h
+            n += 1
+        end
+        top += h + p.between
+    end
+    return out
+end
+
+to line(g, points, width, from, to_): return {k: "line", g: g, points: points, width: width, colors: [from, to_]} end
+
+to box_(g, x, y, w, h, fill, cut = [0, 0]): return {k: "box", g: g, box: [x, y, w, h], cut: cut, round: 0, fill: fill} end
+
+# --- the blades ---
+
+const ARMS = 4
+const NEAR = 1.2                        # how far from the middle they begin and end, as powers of e
+const DEEP = 5.7
+
+# The colors of the four places where a blade turns, for each pair.
+to tones(pairs):
+    return pairs.map(when(pair):
+        out = []
+        for each k from 0 to 3:
+            c = motion.color(pair[0], pair[1], k / 3)
+            out.add(c)
+            out.add(c)
+        end
+        return out
+    end)
+end
+
+const PAPER_BLADES = tones([["#2b1bff", "#9fb4ff"], ["#160d11", "#4a3a40"], ["#2b1bff", "#4b3dff"], ["#f0586c", "#ffc4cb"]])
+const PAPER_BACK = tones([["#dcd5d0", "#c9c0bb"], ["#e6e0dc", "#d5cdc8"]])
+const NIGHT_BLADES = tones([["#f7f3ef", "#d9c6cd"], ["#f0586c", "#7a4356"], ["#2b1bff", "#7f8cff"]])
+const NIGHT_BACK = tones([["#1c1116", "#3a2029"], ["#1c1116", "#2b1820"]])
+
+# Arms of cut blades. They stand in a tunnel: the farther from the middle, the larger and
+# faster. `many` are in each arm, `flow` is how far they have gone. `seen_at` tells if anything
+# at a place can be seen: while the page turns, each half of the blades lies under the other page.
+to blades(p, g, colors, many, flow, turn, edge, gone, seen_at):
+    out = []
+    if edge <= NEAR or gone >= DEEP: return out end
+    for each arm from 0 to ARMS - 1:
+        angle = turn + arm * math.PI / 2
+        for each b from 0 to many - 1:
+            n = arm * 40 + b * 7 + many
+            u = NEAR - 0.9 + (chance(n) * 5.4 + flow * (0.7 + chance(n + 1) * 0.6)) % 5.4
+            blade(out, p, g, math.cos(angle), math.sin(angle), u, n, edge, gone, colors[math.floor(chance(n + 4) * length of colors)], seen_at)
+        end
+    end
+    return out
+end
+
+# One blade: it goes straight, steps aside along a cut, and goes on, thicker or thinner. Its
+# ends are cut as well.
+to blade(out, p, g, dx, dy, u, n, edge, gone, colors, seen_at):
+    mid = (chance(n + 2) - 0.5) * 0.74
+    half = 0.014 + chance(n + 3) * 0.05
+    if chance(n + 7) < 0.3: half = 0.004 end
+    step = (chance(n + 5) - 0.5) * 0.34
+    first = 0.12 + chance(n + 6) * 0.3
+    then = half * (0.6 + chance(n + 8) * 1.3)
+    slant = ui.pick(step > 0, -1, 1)
+    places_ = [[u, mid, half], [u + first, mid, half], [u + first + math.abs(step), mid + step, then], [u + first * 2.4 + math.abs(step), mid + step, then]]
+    if places_[3][0] <= math.max(gone, NEAR) or u >= edge: return none end
+    points = []
+    low = [99999, 99999, 99999]
+    top = [-99999, -99999, -99999]
+    for each s in places_:
+        for each side in [-1, 1]:
+            far = 2.2 * math.exp(math.min(edge, math.max(gone, s[0] + side * slant * s[2])))
+            v = s[1] + side * s[2]
+            x = p.middle[0] + (dx - dy * v) * far
+            y = p.middle[1] + (dy + dx * v) * far
+            points.add(x)
+            points.add(y)
+            i = 0
+            for each v_ in [x, y, x + y * p.lean]:
+                low[i] = math.min(low[i], v_)
+                top[i] = math.max(top[i], v_)
+                i += 1
+            end
+        end
+    end
+    if top[0] > 0 and top[1] > 0 and low[0] < p.wide and low[1] < p.high and seen_at(low[2], top[2]): out.add({k: "mesh", g: g, points: points, colors: colors, corners: STRIP}) end
+end
+
+const STRIP = [0, 1, 2, 1, 2, 3, 2, 3, 4, 3, 4, 5, 4, 5, 6, 5, 6, 7]
+
+# --- the hand ---
+
+const LOOPS = 170
+
+# Scribbles over everything, and is pulled straight into the line under the name.
+to scribble(p, t):
+    drawn = motion.at(t, SCRIBBLE, 800, "even")
+    if drawn is 0: return [] end
+    pulled = motion.at(t, TURN + 40, 560, "soft")
+    under = top_of(p, t) + p.all + 26
+    points = []
+    for each i from 0 to LOOPS:
+        s = i / LOOPS
+        a = s * 41
+        x = p.left + p.room * (0.08 + 0.84 * s) + math.cos(a) * p.room * (0.15 + 0.06 * math.sin(s * 9))
+        y = p.middle[1] + math.sin(a + s * 2) * p.all * (0.5 + 0.3 * math.sin(s * 11 + 1)) + (0.5 - s) * 90
+        points.add(motion.between(x, p.left + s * p.room, pulled))
+        points.add(motion.between(y, under, pulled))
+    end
+    one = line(0, points, motion.between(3.5, 5, pulled), ROSE, ROSE)
+    one.part = drawn
+    one.span = [0, 1]
+    return [one]
+end
+
+# --- small things ---
+
+# Words that settle out of noise, one sign after the other.
+to settled(words, t, start, each_ = 34):
+    out = ""
+    i = 0
+    for each c in words:
+        since = t - start - i * each_
+        if since >= 260 or c is " " and since >= 0:
+            out += c
+        else if since >= 0:
+            out += NOISE[math.floor(chance(i * 31 + math.floor(t / 45)) * length of NOISE)]
+        end
+        i += 1
+    end
+    return out
+end
+
+# Marks in the corners as on a sheet for the press; they come in hard steps.
+to marks(p, t):
+    out = []
+    top = p.edge[1] + 18
+    low_ = p.high - p.edge[3] - 44
+    i = 0
+    for each c in [[18, top], [p.wide - 44, top], [18, low_], [p.wide - 44, low_]]:
+        if t > 380 + i * 75:
+            out.add({k: "box", g: 0, box: [c[0], c[1], 26, 26], cut: [0, 0], round: 0, fill: none, border: [1, INK]})
+            out.add(box_(0, c[0] + 8, c[1] + 12.5, 10, 1, INK))
+            out.add(box_(0, c[0] + 12.5, c[1] + 8, 1, 10, INK))
+        end
+        i += 1
+    end
+    low = p.first + p.all + 22
+    # The thread: it crosses the page before anything else.
+    out.add(box_(0, 0, low, p.wide * 0.72 * motion.at(t, 0, 420, "snap"), 1.5, INK))
+    for each k from 0 to 5:
+        if t > 480 + k * 60: out.add(box_(0, p.left + p.room - 92 + k * 15, low + 12, 14, 15, ui.pick(k is 5, ROSE, INK), [7, 7])) end
+    end
+    return out
+end
+
+# The blades that run along both edges of the night as it opens.
+to edges(p, t, open):
+    if open is 0 or open is 1: return [] end
+    by = p.high * p.lean
+    middle = (p.wide + by) / 2
+    half = (p.wide + by) / 2 * open
+    thick = 70 * math.sin(open * math.PI)
+    return [
+        box_(0, middle - half - thick - by, 0, thick + by, p.high, ROSE, [by, by]),
+        box_(0, middle + half - by, 0, thick * 0.7 + by, p.high, BLUE, [by, by])
+    ]
+end
+
+# --- the menu ---
+
+to menu_top(p): return math.max(p.last + p.all + UNDER, p.high - p.edge[3] - 40 - SLAB - 3 * ROW) end
+
+# One blade of the tunnel lands as the slab to draw on.
+to slab(p, t):
+    land = motion.at(t, MENU, 520, "snap")
+    if land is 0: return [] end
+    y = menu_top(p)
+    by = SLAB * p.lean
+    w = p.left + p.room * 0.86
+    if land is 1: return [box_(0, 0, y, w, SLAB, ROSE, [0, by])] end
+    a = [p.middle[0], p.middle[1], p.middle[0] + 30, p.middle[1] + 6, p.wide * 1.1, p.high * 0.62, p.wide * 1.2, p.high * 0.8]
+    b = [0, y, w, y, 0, y + SLAB, w - by, y + SLAB]
+    return [{k: "mesh", g: 0, points: motion.morph(a, b, land), colors: [ROSE, ROSE, ROSE, ROSE], corners: [0, 1, 2, 1, 2, 3]}]
+end
+
+to menu(p, t, pressed):
+    kids = []
+    y = menu_top(p)
+    i = 0
+    for each words in MENU_WORDS:
+        start = MENU + 230 + i * 80
+        come = motion.at(t, start, 480, "snap")
+        h = ui.pick(i is 0, SLAB, ROW)
+        shown = settled(words, t, start, 22)
+        if come > 0:
+            letters = ui.text(shown).font(ui.pick(i is 0, "loud", "title")).size(ui.pick(i is 0, 46, 23)).color(ui.pick(i is 0, INK, PAPER))
+            row = ui.div().absolute(0, y, 0).height(h).items("middle").row().pads(0, p.left).key("{i}").label(words).on_press(pressed).children([
+                letters.move((1 - come) * 60, 0), ui.div().grow(),
+                ui.text("0{i + 1}").font("title").size(13).color(QUIET).fade(come)
+            ])
+            kids.add(row)
+            if i > 1: kids.add(ui.div().absolute(p.left, y).width(p.room * come).height(1).bg(DIM)) end
+        end
+        y += h
+        i += 1
+    end
+    return kids
+end
+
+# --- all of it ---
+
+# Rows of the picture tear to the side and hold their last dot, as a worn tape does.
+const SMEAR = "vec4 look(vec2 at) \{
+  float row = floor(at.y * points.y / 7.), wide = floor(at.y * points.y / 58.);
+  float on = step(1. - N(0), chance(vec2(row, N(1)))) * step(.35, chance(vec2(wide, N(1) + 3.)));
+  float from = chance(vec2(wide, N(1) + 5.));
+  float x = at.x < from ? at.x : mix(at.x, from + floor((at.x - from) * 9.) / 60., on);
+  return last(vec2(x - on * N(0) * .12 * (chance(vec2(row, 9.)) - .3), at.y));
+\}"
+
+# {frame, ground, moving, effects}
+to picture(wide, high, t, pressed):
+    p = places(wide, high)
+    open = motion.at(t, TURN, 460, "soft")
+    kids = []
+    if t < TURN + 460: kids.add(ui.text(settled("A DRAWING A DAY", t, 520)).font("title").size(13).color(INK).absolute(p.left, p.first + p.all + 32)) end
+    # The words of the paper lie under the night, those of the menu over it.
+    low = ui.frame(ui.div().cover().children(kids))
+    top = ui.frame(ui.div().cover().children(menu(p, t, pressed)))
+    by = high * p.lean
+    half = (wide + by) / 2
+    # How the blades rush: out of the middle, slower and slower, until they stand.
+    since = math.min(1, math.max(0, (t - BURST) / (DONE - BURST)))
+    flow = 3.4 * (1 - math.pow(1 - since, 2.2))
+    turn = 0.4 + 1.1 * (1 - math.pow(1 - since, 3))
+    edge = DEEP * 1.05 * motion.at(t, BURST, 560)
+    gone = DEEP * motion.at(t, TURN + 20, 620, "in")
+    left = half - half * open
+    right = half + half * open
+    day = when(from, to_): return from < left or to_ > right end
+    night = when(from, to_): return to_ > left and from < right end
+    groups = [{up: -1, key: "page", box: [0, 0, wide, high]}, {up: 0, key: "night", box: [0, 0, wide, high], mask: [left, right]}]
+    items = []
+    put = when(list): for each one in list: items.add(one) end end
+    if open < 1:
+        put(blades(p, 0, PAPER_BACK, 9, flow * 0.6, turn + math.PI / 4, edge, 0, day))
+        put(blades(p, 0, PAPER_BLADES, 17, flow, turn, edge, gone, day))
+        put(marks(p, t))
+        put(low.items)
+        put(name_(p, t, 0, INK))
+    end
+    if open > 0:
+        items.add(box_(1, 0, 0, wide, high, INK))
+        # Those far behind come to rest, and stay as the ground of the menu.
+        put(blades(p, 1, NIGHT_BACK, 9, flow * 0.6, turn + math.PI / 4, edge, 0, night))
+        put(blades(p, 1, NIGHT_BLADES, 17, flow, turn, edge, gone, night))
+        put(edges(p, t, open))
+        put(name_(p, t, 1, PAPER))
+    end
+    put(slab(p, t))
+    put(scribble(p, t))
+    put(top.items)
+    return {frame: {groups: groups, items: items, taps: top.taps, holes: []}, ground: PAPER, moving: t < DONE, effects: torn(t), bars: ui.pick(t < TURN + 200, "dark", "light")}
+end
+
+# The tape tears twice: as the blades break out, and as the page turns.
+to torn(t):
+    much = 0
+    for each one in [[BURST - 40, 170, 0.5], [TURN - 150, 330, 0.85]]:
+        part = (t - one[0]) / one[1]
+        if part > 0 and part < 1: much = one[2] * math.sin(part * math.PI) end
+    end
+    if much is 0: return [] end
+    return [effects.own(SMEAR, [much, math.floor(t / 50) % 40]), effects.split(5 * much)]
+end
+
+# --- tests ---
+
+test "the intro ends as the menu, and then stands still":
+    ui.SCREEN.wide = 400
+    ui.SCREEN.high = 860
+    p = picture(400, 860, DONE, none)
+    assert not p.moving and p.effects is empty
+    assert p.frame.taps.map(when(tap): return tap.name end) is MENU_WORDS
+    assert picture(400, 860, DONE + 5000, none).frame.items is p.frame.items
+end
+
+test "noise settles into the words":
+    assert settled("DAY", 0, 100) is ""
+    assert length of settled("DAY", 160, 100) is 2
+    assert settled("DAY", 1000, 100) is "DAY"
+end
+
+test "the name and the menu have room on a small phone":
+    ui.SCREEN.edges = [0, 24, 0, 48]
+    p = places(320, 568)
+    ui.SCREEN.edges = [0, 0, 0, 0]
+    assert p.last + p.all + 40 < menu_top(p), "{p.last + p.all} {menu_top(p)}"
+    assert menu_top(p) + SLAB + 3 * ROW <= 568 - 48, "{menu_top(p) + SLAB + 3 * ROW}"
+end

@@ -1,0 +1,53 @@
+# The intro of Drawnday as an app by itself, to judge it on a phone. A touch skips it; a word of
+# the menu plays it again.
+#   apk build examples/intro --key KEY --kravo kravo -o intro.apk
+use "../../ui.kv"
+use "../../surface.kv"
+use "./scene.kv"
+
+model App:
+    wide = 400
+    high = 800
+    begun = -1
+    taps = []
+    last = 0
+
+    to start(page, time):
+        self.wide = page.wide / page.sharp
+        self.high = page.high / page.sharp
+        ui.SCREEN.wide = self.wide
+        ui.SCREEN.high = self.high
+        if self.begun < 0: self.begun = time end
+    end
+
+    to draw(time):
+        self.last = time
+        p = scene.picture(self.wide, self.high, time - self.begun, when(): self.begun = self.last end)
+        self.taps = p.frame.taps
+        return p
+    end
+
+    to touch(what, x, y, time):
+        if what is not 1: return none end
+        if time - self.begun < scene.DONE:
+            self.begun = time - scene.DONE
+            return none
+        end
+        for each tap in self.taps:
+            b = tap.box
+            if x >= b[0] and y >= b[1] and x < b[0] + b[2] and y < b[1] + b[3]: self.begun = time end
+        end
+    end
+end
+
+to main():
+    app = App()
+    surface.run({
+        size: when(page, dark, time): app.start(page, time) end,
+        touch: when(what, x, y, time): app.touch(what, x, y, time) end,
+        draw: when(time, work): return app.draw(time) end,
+        back: when(): return true end
+    })
+end
+
+main()

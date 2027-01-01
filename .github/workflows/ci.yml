@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: 62e963dc92b740c08d8b9bb6a15315b5f1afaf81
+  KRAVO: 70cc2470c4bc81604c9da1100d9423ab4fb07e4c
 
 jobs:
   tests:

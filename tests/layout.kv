@@ -1,0 +1,19 @@
+# Layout has to stay cheap however deep a tree is.
+#   kravo test tests/layout.kv
+use sys
+use "../ui.kv"
+
+# Rows inside of rows, and the words in the middle of them.
+to nested(depth):
+    n = ui.text("one two three four").size(16)
+    repeat depth times: n = ui.div().row().pad(1).children([n, ui.div().grow()]) end
+    return n
+end
+
+test "a deep tree costs no more than its size":
+    begun = sys.monotonic_ms()
+    f = ui.frame(nested(22))
+    took = sys.monotonic_ms() - begun
+    assert length of f.items is 1
+    assert took < 1000, "22 levels took {took} ms"
+end

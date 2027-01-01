@@ -184,7 +184,9 @@ to natural(n):
     out = 0
     kids = in_line(n)
     for each k in kids:
-        out = pick(n.s.has("row"), out + natural(k), math.max(out, natural(k)))
+        # Once: `pick` is a function, so a second call would double the work at each level.
+        one = natural(k)
+        out = pick(n.s.has("row"), out + one, math.max(out, one))
     end
     if n.s.has("row"): out += gaps(n, length of kids) end
     return out + p[1] + p[3]

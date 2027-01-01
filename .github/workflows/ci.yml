@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: b1d584b74946169f4e6d9e56d8fe520ff38956f1
+  KRAVO: c1a081a0aa59693e100fc35e9ad1b7650f41635f
 
 jobs:
   tests:
@@ -99,7 +99,7 @@ jobs:
           density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
           # Windows of the slow machine itself lie above the app now and then.
           look() {
-            for i in $(seq 25); do
+            for i in $(seq 15); do
               sleep 3
               adb shell rm -f /data/local/tmp/s.xml
               adb shell uiautomator dump /data/local/tmp/s.xml > /dev/null 2>&1 || true
@@ -128,7 +128,7 @@ jobs:
           fi
           adb logcat -d -v brief > screen/log.txt
           app=$(grep -oE 'Start proc [0-9]+:app.kgp.first' screen/log.txt | grep -oE '[0-9]+' | head -1)
-          grep -E "\( *${app:-none}\)" screen/log.txt | cut -c1-300 | head -60 || true
+          grep -E "\( *${app:-none}\)" screen/log.txt | grep -E "^(E/|F/|I/kravo|W/kravo|./GFXSTREAM)" | cut -c1-300 | head -80 || true
           rm -f screen/now.raw
           if [ -z "$good" ]; then
             adb exec-out screencap -p > screen/end.png

@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: d0cbb704824b4a3ea0c4c8929745dc66197569a4
+  KRAVO: b1d584b74946169f4e6d9e56d8fe520ff38956f1
 
 jobs:
   tests:
@@ -127,11 +127,13 @@ jobs:
             if look "245 233 236" light; then good=yes; fi
           fi
           adb logcat -d -v brief > screen/log.txt
-          grep -E "kravo" screen/log.txt | tail -40 || true
+          app=$(grep -oE 'Start proc [0-9]+:app.kgp.first' screen/log.txt | grep -oE '[0-9]+' | head -1)
+          grep -E "\( *${app:-none}\)" screen/log.txt | cut -c1-300 | head -60 || true
           rm -f screen/now.raw
           if [ -z "$good" ]; then
             adb exec-out screencap -p > screen/end.png
-            grep -E "AndroidRuntime|VerifyError|GLES|app.kgp" screen/log.txt | tail -60 || true
+            adb shell ps -A | grep -E "kgp|libapp" || true
+            echo "SCREEN $(base64 -w0 screen/end.png)"
             exit 1
           fi
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi

@@ -519,10 +519,31 @@ Each has a default, so nothing waits. Change any of them.
 
 *1 January 2027.*
 
-- **K1 is built.** `ui.kv` (the tree, layout and frame, which came from DrawnDay), `paint.kv` (the painter without a graphics card) and `png.kv`. The painter knows boxes with round corners or leaning sides, borders, pressed lines with changing colors, meshes with a color at each corner that turn into another form, and both kinds of clips. `tests/pictures.kv` draws all of it and compares it with `tests/shapes.png`, dot for dot; GitHub does that on x86-64 and on ARM64.
-- **Left for later, on purpose.** Packed lists (L1) moved from K1 to K13: a picture of a whole phone screen works without them, and the first thing that is too large is a drawing with many layers. Letters are not drawn yet (K2). Pictures are a plain color until there are readers for their files.
-- **The brush reader is built** (`studio/sut.kv`): the settings of each brush, the brush tips that lie open, and a list of what it did not understand. It was written from facts about the format, which [CSPBrushExtract](https://github.com/MorrowShore/CSPBrushExtract) also shows. That project is under the AGPL, so none of its code is here: translated code would put KGP under the same license. Nobody has tried the reader on a real brush yet.
-- **Found on the way:** Kravo crashed when it rounded a number that was whole already (`math.floor(20)`). Repaired in Kravo; `.github/workflows/ci.yml` names the version.
-- **DrawnDay still has its own copy** of `ui.kv` and `metrics.kv` in its folder `kgp`. Changes belong here from now on; its copy goes at K12.
-- **Next:** K2, letters and outlines. Then K3 and K4 bring the picture onto the phone without a web page.
-- **Needed from the owner:** some `.sut` brushes, the rest of K0 on the phone, and the decisions in section 15 where the default does not fit.
+**KGP draws on Android without a web page.** `examples/first` is an app of Kravo alone: lines fly in, wave and become the menu, letters spring up, buttons answer like a string, a finger leaves a trail.
+
+| | State |
+|---|---|
+| **K1** shapes | Built. `tests/pictures.kv` compares dot for dot, on x86-64 and ARM64 |
+| **K2** letters | Built: `font.kv` reads TrueType fonts, `letters.kv` keeps each letter once. **Left:** cutting any outline into triangles |
+| **K3** Android's types | Built in Kravo: `float`, touch, OpenGL. Each name was compared with Android's own list |
+| **K4** Android surface | Built in Kravo (`Surface` in `android/host/host.kv`), started with `pages = "none"`. CI presses a button on an emulated phone and looks at the color of the screen |
+| **K5** proof on the phone | The app is ready and shows its own speed. **Nobody has run it on a real phone yet** |
+| **K8** motion | Begun: `motion.kv` has times with curves, springs, morphs and colors |
+| **K12b** brushes | The reader was tried on 15 brushes of the owner: names, all settings and the pressure curves are read, nothing unknown is left. None of them had a picture as its tip, so that part has only seen a file made for the test. What the second curve of a setting follows (tilt or speed) is not certain |
+
+**Decided while building, and different from sections 3 and 4:**
+
+- **Kravo works out every picture.** There are no slots that the painter moves by itself. One picture of the first app takes 0.6 ms on one Xeon core, 99 of 100 stay under 1.7 ms, and the program needs 14 MB, the same after 20,000 pictures. So any movement that can be written in Kravo works, and the phone's side stays small. If the phone shows pauses, slots come back.
+- **Pictures cross as text** (base64, about 28 KB each), so L2 has to wait until it is measured to matter.
+- **The two programs for the graphics card are still written in the driver's language** (`gpu.kv`), until L11. That is the one exception to "only Kravo".
+- **L1** (packed lists) moved to K13.
+
+**Known gaps:** the edges of meshes are hard on the graphics card (the painter in Kravo smooths them); a screen reader sees nothing of a KGP app (K10); a second finger is not heard; text has no kerning, as in DrawnDay.
+
+**A mistake worth knowing:** the first version of `tests/pictures.kv` drew its expected picture anew before it compared, because `kravo test` also runs the top of a file. So it could not fail. Expected pictures are now written only with `-- new`.
+
+**Effects.** What After Effects calls effects are small programs on the graphics card. Glow, blur, color changes, grain, waves and masks fit this design: the scene is drawn into a picture first, and a program changes that picture. None is built yet. They belong to K8, after L11, so that each is written once, in Kravo.
+
+**DrawnDay does not use the new drawing yet.** It has the layout and the screens from KGP, but a page in the WebView still draws them. It changes over at K12; its own copy of `ui.kv` goes then.
+
+**Next:** the numbers from the phone (K5), then effects (K8) and the outlines. **Needed from the owner:** `KGP.apk` tried on the phone, the two lines it shows at the bottom, and how it feels.

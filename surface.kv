@@ -7,7 +7,8 @@
 #                                                      that came first, and no other
 #       draw: when(time, work): return {frame, ground, moving, effects, bars} end,
 #                                                      `work`: what the last one took; effects.kv
-#                                                      `bars`: "dark" or "light" symbols in Android's bars
+#                                                      `bars`: "dark" or "light" symbols in Android's bars;
+#                                                      `forget`: pictures whose files have changed
 #       back: when(): return true end,                 true leaves the app
 #   and, for an app that wants them:
 #       fingers: when(what, which, all): ... end,      "down", "up", "moves" or "taken"; `which` is the
@@ -34,6 +35,7 @@ use "./ui.kv"
 use "./gpu.kv"
 use "./paint.kv"
 use "./letters.kv"
+use "./pictures.kv"
 use "./wire.kv"
 use "./effects.kv"
 
@@ -43,7 +45,7 @@ const WHAT = ["down", "up", "moves", "taken", "", "down", "up"]
 
 to fresh():
     return {
-        page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0,
+        page: none, shelf: letters.shelf(), seen: pictures.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0,
         looks: {}, edges: [0, 0, 0, 0], dark: false, bars: "", first: -1, away: false
     }
 end
@@ -60,6 +62,7 @@ to run(app):
             "touch" -> touch(app, now, m)
             "tick" -> tick(now, m)
             "back" -> back(app, now)
+            "picture" -> came(now, m)
             "away" -> away(app, now)
             "here" -> here(app, now, m)
             default -> none
@@ -80,6 +83,7 @@ to begin(app, now, m):
     # When the phone is only turned, all that was sent is still over there.
     if m[6] is 0 or before is none:
         letters.clear(now.shelf)
+        pictures.clear(now.seen, now.time)
         now.looks = {}
         now.bars = ""
         print "gpu {json.stringify(["start", gpu.POINTS, gpu.PIECE, letters.SIDE])}"
@@ -150,6 +154,11 @@ to tick(now, m):
     now.waiting = false
 end
 
+to came(now, m):
+    pictures.came(now.seen, m[1], m[2], m[3])
+    now.changed = true
+end
+
 to back(app, now):
     now.changed = true
     if app.back(): print "gpu [\"leave\"]" end
@@ -161,11 +170,16 @@ to show_(app, now):
     now.moving = p.moving
     now.changed = false
     now.page.ground = p.ground
-    list = gpu.shapes(p.frame, now.page, now.shelf)
+    for each file in p.get("forget", []): pictures.forget(now.seen, file) end
+    pictures.begin(now.seen)
+    list = gpu.shapes(p.frame, now.page, now.shelf, now.seen)
     if now.shelf.full:
         letters.clear(now.shelf)
-        list = gpu.shapes(p.frame, now.page, now.shelf)
+        pictures.begin(now.seen)
+        list = gpu.shapes(p.frame, now.page, now.shelf, now.seen)
     end
+    for each o in now.seen.orders: print "gpu {json.stringify(o)}" end
+    now.seen.orders = []
     for each l in now.shelf.fresh: print "gpu [\"letters\",{l.x},{l.y},{l.wide},{l.high},\"{wire.bytes(l.dots)}\"]" end
     now.shelf.fresh = []
     bars = p.get("bars", now.bars)
@@ -178,7 +192,7 @@ to show_(app, now):
         for each s in e: steps.add(step(now, s)) end
     end
     if length of steps > effects.MOST: raise "{length of steps} steps of effects in one picture, and {effects.MOST} are possible" end
-    print "gpu [\"draw\",{length of list / gpu.NUMBERS},\"{wire.numbers(list)}\",{json.stringify(steps)}]"
+    print "gpu [\"draw\",{length of list / gpu.NUMBERS},\"{wire.numbers(list)}\",{json.stringify(steps)},{json.stringify(now.seen.runs)}]"
     now.waiting = true
     now.work = sys.monotonic_ms() - begun
 end

@@ -1,0 +1,180 @@
+# The pictures that the graphics card keeps, such as drawings and photos. Android reads their files;
+# here stands which are wanted, how large, and which may go when there is no room for more.
+# Until a picture is there, its place has the color that ui.kv gives it.
+use math
+
+const PLACES = 64                       # as many as the other side keeps (host.kv of Kravo)
+const ROOM = 32000000                   # dots of all together, each of which takes 5.3 bytes
+const SMALL = 480                       # dots of the longer side: small ones are kept small
+const LARGE = 1600
+
+# `orders` are lines for the other side. `runs` are three numbers for each run of shapes: the first
+# one, how many, and the place of their picture or -1.
+to shelf(): return {known: {}, taken: [], orders: [], runs: [], ticket: 0, turn: 0} end
+
+# The other side has nothing any more. No number of an order comes twice: `ticket` is the time.
+to clear(s, ticket):
+    s.known = {}
+    s.taken = []
+    for each i from 1 to PLACES: s.taken.add("") end
+    s.orders = []
+    s.ticket = math.max(s.ticket, ticket % 1000000000)
+end
+
+to begin(s):
+    s.turn += 1
+    s.runs = []
+end
+
+# The picture of a file for a place whose longer side has so many dots, or none while it is not there.
+to of_file(s, file, dots):
+    most = SMALL
+    if dots > SMALL: most = LARGE end
+    p = wanted(s, file, most)
+    if p is not none and p.wide > 0: return p end
+    # A small one is better than none, and a large one does as well.
+    other = s.known.get("{SMALL + LARGE - most} {file}", none)
+    if other is none or other.wide is 0: return none end
+    other.used = s.turn
+    return other
+end
+
+to wanted(s, file, most):
+    key = "{most} {file}"
+    if s.known.has(key):
+        s.known[key].used = s.turn
+        return s.known[key]
+    end
+    # Before it is there nobody knows its size: a square is the most it can be.
+    place = room_for(s, most * most)
+    if place is -1: return none end
+    s.ticket += 1
+    s.known[key] = {place: place, ticket: s.ticket, wide: 0, high: 0, dots: most * most, used: s.turn}
+    s.taken[place] = key
+    s.orders.add(["picture", place, s.ticket, file, most])
+    return s.known[key]
+end
+
+# A free place. What was not seen for the longest time goes first, and what the last two pictures
+# showed never goes: then this one waits.
+to room_for(s, dots):
+    while true:
+        all = dots
+        free = -1
+        oldest = ""
+        for each i from 0 to length of s.taken - 1:
+            key = s.taken[i]
+            if key is "":
+                if free is -1: free = i end
+                continue
+            end
+            p = s.known[key]
+            all += p.dots
+            if p.used < s.turn - 1 and (oldest is "" or p.used < s.known[oldest].used): oldest = key end
+        end
+        if free >= 0 and all <= ROOM: return free end
+        if oldest is "": return -1 end
+        drop(s, oldest)
+    end
+end
+
+to drop(s, key):
+    place = s.known[key].place
+    s.taken[place] = ""
+    s.known.remove(key)
+    s.orders.add(["drop", place])
+end
+
+# A file has changed, or is gone.
+to forget(s, file):
+    for each most in [SMALL, LARGE]:
+        if s.known.has("{most} {file}"): drop(s, "{most} {file}") end
+    end
+end
+
+# The other side has read it: 0 by 0 when it cannot be read, and then it is not asked for again.
+to came(s, ticket, wide, high):
+    for each key in s.known:
+        p = s.known[key]
+        if p.ticket is ticket:
+            p.wide = wide
+            p.high = high
+            p.dots = wide * high
+        end
+    end
+end
+
+# Shape number `i` shows the picture in `place`.
+to show_in(s, i, place):
+    if s.runs is empty and i > 0: s.runs = [0, 0, -1] end
+    if s.runs is not empty:
+        if s.runs[-1] is place: return none end
+        s.runs[-2] = i - s.runs[-3]
+    end
+    for each n in [i, 0, place]: s.runs.add(n) end
+end
+
+to end_(s, count):
+    if s.runs is not empty: s.runs[-2] = count - s.runs[-3] end
+end
+
+test "a picture is asked for once, and is there when it came":
+    s = shelf()
+    clear(s, 500)
+    begin(s)
+    assert of_file(s, "a.jpg", 300) is none and of_file(s, "a.jpg", 300) is none
+    assert s.orders is [["picture", 0, 501, "a.jpg", 480]]
+    came(s, 501, 480, 360)
+    assert of_file(s, "a.jpg", 300).wide is 480
+    # The large one is asked for, and until it is there the small one stands.
+    assert of_file(s, "a.jpg", 900).wide is 480
+    came(s, 502, 1600, 1200)
+    assert of_file(s, "a.jpg", 900).wide is 1600
+    assert length of s.orders is 2
+end
+
+test "one that cannot be read is not asked for again, until its file changes":
+    s = shelf()
+    clear(s, 0)
+    begin(s)
+    of_file(s, "a.jpg", 300)
+    came(s, 1, 0, 0)
+    assert of_file(s, "a.jpg", 300) is none and length of s.orders is 1
+    forget(s, "a.jpg")
+    of_file(s, "a.jpg", 300)
+    assert s.orders.slice(1) is [["drop", 0], ["picture", 0, 2, "a.jpg", 480]]
+end
+
+test "a long list takes no more room than there is, and nothing that is seen goes":
+    s = shelf()
+    clear(s, 0)
+    for each i from 1 to 300:
+        begin(s)
+        for each k from i to i + 7: of_file(s, "{k}.jpg", 300) end
+        came(s, s.ticket, 480, 480)
+        for each k from i to i + 7: assert s.known.has("480 {k}.jpg") end
+        assert length of s.known <= PLACES
+    end
+    # Large ones: 12 of them fill the room, and the next waits while all are seen.
+    clear(s, 0)
+    begin(s)
+    for each i from 1 to 14: of_file(s, "{i}.jpg", 1000) end
+    assert length of s.known is 12
+    begin(s)
+    begin(s)
+    of_file(s, "20.jpg", 1000)
+    assert s.known.has("1600 20.jpg") and length of s.known is 12
+end
+
+test "runs cover every shape once":
+    s = shelf()
+    clear(s, 0)
+    begin(s)
+    end_(s, 9)
+    assert s.runs is []
+    show_in(s, 3, 7)
+    show_in(s, 5, 7)
+    show_in(s, 6, 2)
+    end_(s, 9)
+    assert s.runs is [0, 3, -1, 3, 3, 7, 6, 3, 2]
+end

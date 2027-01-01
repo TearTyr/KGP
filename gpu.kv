@@ -4,6 +4,7 @@
 use math
 use "./paint.kv"
 use "./letters.kv"
+use "./pictures.kv"
 
 const NUMBERS = 24
 # Places and lengths are in sixteenths of a dot.
@@ -17,6 +18,8 @@ const FRAME_ONLY = 4
 const EVERYWHERE = {box: [-paint.FREE, -paint.FREE, paint.FREE, paint.FREE], edge: [-paint.FREE, paint.FREE]}
 const SHADE_RIGHT = 5
 const SHADE_DOWN = 6
+const PICTURE = 7
+const PARTS = 65536                     # the sides of a picture
 
 # shortcut: written in the language of the driver, until KGP translates them from Kravo (L11)
 const POINTS = "#version 300 es
@@ -58,14 +61,14 @@ void main() \{
     vec2 more = vec2(v_kind == 1. ? 0. : 1.);
     v_at = mix(-more, v_size.zw + more, corner);
     v_dot = v_size.xy + v_at;
-    v_part = a_part.xy + v_at;
+    v_part = v_kind == 7. ? (a_part.xy + a_part.zw * v_at / v_size.zw) / 65536. : a_part.xy + v_at;
   \}
   gl_Position = vec4(v_dot / vec2(u_screen) * vec2(2, -2) + vec2(-1, 1), 0, 1);
 \}"
 
 const PIECE = "#version 300 es
 precision highp float;
-uniform sampler2D u_letters;
+uniform sampler2D u_letters, u_picture;
 in vec2 v_at, v_dot, v_part;
 flat in vec4 v_size, v_form, v_clip, v_edge;
 in vec4 v_fill;
@@ -85,12 +88,18 @@ float inside(vec2 p, vec2 size) \{
 void main() \{
   vec4 c = v_fill;
   float there = 1.;
+  // How much smaller a picture is drawn: the card can only tell outside of a condition.
+  vec2 right = dFdx(v_part), down = dFdy(v_part);
   if (v_kind == 1.) \{
     there = texture(u_letters, v_part / vec2(textureSize(u_letters, 0))).r;
   \} else if (v_kind == 2.) \{
     float t = clamp(v_at.x / max(v_size.z, .001), 0., 1.);
     there = part(mix(v_form.x, v_form.y, t) / 2. - length(vec2(v_at.x - clamp(v_at.x, 0., v_size.z), v_at.y)));
     c = mix(v_fill, v_line, t);
+  \} else if (v_kind == 7.) \{
+    there = part(inside(v_at, v_size.zw));
+    vec4 seen = textureGrad(u_picture, clamp(v_part, 0., 1.), right, down);
+    c = vec4(seen.rgb / max(seen.a, .004), seen.a * v_fill.a);
   \} else if (v_kind > 4.) \{
     float t = clamp(v_kind == 5. ? v_at.x / v_size.z : v_at.y / v_size.w, 0., 1.);
     there = part(inside(v_at, v_size.zw)) * mix(v_form.w, 1., t);
@@ -112,8 +121,9 @@ to one(text):
     return c[0] * 65536 + c[1] * 256 + c[2]
 end
 
-# The ground, and then everything in the frame.
-to shapes(frame, page, shelf):
+# The ground, and then everything in the frame. Without `seen` (pictures.kv) a picture is only its
+# color; with it, `seen.runs` says afterwards which shapes show which picture.
+to shapes(frame, page, shelf, seen = none):
     out = []
     s = page.sharp * FINE
     fine = when(n): return math.round(n * s) end
@@ -142,6 +152,18 @@ to shapes(frame, page, shelf):
             if item.k is "box" or item.k is "picture":
                 b = item.box
                 if b[2] <= 0 or b[3] <= 0: continue end
+                if item.k is "picture" and seen is not none:
+                    p = pictures.of_file(seen, item.src, math.max(b[2], b[3]) * page.sharp)
+                    if p is not none:
+                        pictures.show_in(seen, length of out / NUMBERS, p.place)
+                        f = fitted(b, p, item.contain)
+                        cut = [0, 0]
+                        if not item.contain: cut = item.cut end
+                        add([fine(f[0]), fine(f[1]), fine(f[2]), fine(f[3]), fine(cut[0]), fine(cut[1]), fine(item.get("round", 0)), 0, f[4], f[5], f[6], f[7], 0, 0, 0], clips[item.g], PICTURE, dim)
+                        continue
+                    end
+                    if item.contain: continue end
+                end
                 kind = BOX
                 fill = 0
                 thick = 0
@@ -191,7 +213,46 @@ to shapes(frame, page, shelf):
             end
         end
     end
+    if seen is not none: pictures.end_(seen, length of out / NUMBERS) end
     return out
 end
 
+# Where a picture stands in its box, and which part of it: all of it with room beside it
+# (`contain`), or so much that the box is full.
+to fitted(b, p, contain):
+    if contain:
+        s = math.min(b[2] / p.wide, b[3] / p.high)
+        w = p.wide * s
+        h = p.high * s
+        return [b[0] + (b[2] - w) / 2, b[1] + (b[3] - h) / 2, w, h, 0, 0, PARTS, PARTS]
+    end
+    s = math.max(b[2] / p.wide, b[3] / p.high)
+    w = math.round(b[2] / p.wide / s * PARTS)
+    h = math.round(b[3] / p.high / s * PARTS)
+    return [b[0], b[1], b[2], b[3], math.floor((PARTS - w) / 2), math.floor((PARTS - h) / 2), w, h]
+end
+
 to whole(c): return math.round(c[0]) * 65536 + math.round(c[1]) * 256 + math.round(c[2]) end
+
+test "a picture fills its box, or stands whole in it":
+    p = {wide: 400, high: 200}
+    assert fitted([10, 10, 100, 100], p, false) is [10, 10, 100, 100, PARTS / 4, 0, PARTS / 2, PARTS]
+    assert fitted([10, 10, 100, 100], p, true) is [10, 35, 100, 50, 0, 0, PARTS, PARTS]
+end
+
+test "a picture is its color until it is there, and then a shape in a run of its own":
+    page = paint.sheet(100, 100, 1, "#000000", 0)
+    pic = {k: "picture", g: 0, t: none, box: [0, 0, 50, 50], cut: [0, 0], src: "a.jpg", contain: false, fill: "#ff0000"}
+    above = {k: "box", g: 0, t: none, box: [0, 0, 9, 9], cut: [0, 0], fill: "#ffffff"}
+    f = {items: [pic, above], groups: [{up: -1}]}
+    seen = pictures.shelf()
+    pictures.clear(seen, 0)
+    pictures.begin(seen)
+    a = shapes(f, page, letters.shelf(), seen)
+    assert a[NUMBERS + 12] is 16711680 and seen.runs is [] and length of seen.orders is 1
+    pictures.came(seen, 1, 400, 200)
+    pictures.begin(seen)
+    a = shapes(f, page, letters.shelf(), seen)
+    assert length of a is 3 * NUMBERS and seen.runs is [0, 1, -1, 1, 2, 0]
+    assert math.floor(a[NUMBERS + 15] / 256) is PICTURE
+end

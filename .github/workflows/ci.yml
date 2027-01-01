@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: 08cf7b6b8dc70205ffa45a7b8c72f8b22d18bdb2
+  KRAVO: 289582034709a4160737326939d9bdbb35c2a051
 
 jobs:
   tests:
@@ -39,7 +39,7 @@ jobs:
       - name: Layout, letters, pictures, movement, brush files
         run: |
           set -euo pipefail
-          for f in ui.kv surface.kv pen.kv font.kv motion.kv stage.kv effects.kv wire.kv examples/intro/scene.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
+          for f in ui.kv surface.kv pictures.kv gpu.kv pen.kv font.kv motion.kv stage.kv effects.kv wire.kv examples/intro/scene.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
             echo "$f"; ./kravo/kravo test --allow-fs "$f"
           done
 
@@ -168,7 +168,16 @@ jobs:
             done
             return 1
           }
-          if look "22 13 17" list && page "39 22 30" first; then
+          # Page 1 to 8 show a picture that Android reads from a file: its disc is 132 points high.
+          drawn() {
+            for try in 1 2 3 4 5; do
+              if grep -qE "^picture 1[23][0-9] " screen/now.txt; then return 0; fi
+              look "39 22 30" first || true
+            done
+            echo "The picture of the page did not come"
+            return 1
+          }
+          if look "22 13 17" list && page "39 22 30" first && drawn; then
             adb shell input keyevent BACK
             if look "22 13 17" back; then
               adb shell input swipe $((wide / 2)) $((high * 8 / 10)) $((wide / 2)) $((high * 2 / 10)) 150
@@ -212,7 +221,7 @@ jobs:
             exit 1
           fi
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log2.txt; then exit 1; fi
-          for p in intro light moved second play1 play2 play3 play4 menu side again; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
+          for p in intro light moved first second play1 play2 play3 play4 menu side again; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi
 
       - name: Keep the app and the pictures of the phone

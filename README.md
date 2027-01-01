@@ -53,5 +53,6 @@ for f in ui pen font motion stage effects wire examples/intro/scene tests/layout
 | `font.kv`, `letters.kv` | Reads fonts, draws letters |
 | `pen.kv` | A thin font of our own as lines of a pen |
 | `paint.kv`, `png.kv` | Draws a frame without a graphics card, into a file |
+| `pictures.kv` | Which drawings and photos the graphics card keeps |
 | `gpu.kv`, `surface.kv`, `wire.kv` | Draws a frame on the phone's graphics card, and hears the finger |
 | `studio/sut.kv` | Reads Clip Studio's brush files |

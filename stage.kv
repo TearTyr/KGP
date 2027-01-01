@@ -506,7 +506,12 @@ end
 # shortcut: there is no keyboard (K10) and no clock that wakes it up, until the surface has them
 to app(answer):
     s = Stage()
-    now = {time: 0}
+    now = {time: 0, forget: []}
+    # `forget` in a frame: pictures whose files have changed. That counts once.
+    take = when(f, time):
+        if f is not none: for each file in f.get("forget", []): now.forget.add(file) end end
+        s.take(f, time)
+    end
     return {
         size: when(page, dark, time):
             now.time = time
@@ -516,20 +521,22 @@ to app(answer):
             # What began on a sheet of another size does not go on.
             s.touch(3, 0, 0, time)
             s.moves = []
-            s.take(answer({do: "start", dark: dark}, time), time)
+            take(answer({do: "start", dark: dark}, time), time)
         end,
         touch: when(what, x, y, time):
             now.time = time
-            for each e in s.touch(what, x, y, time): s.take(answer(e, time), time) end
+            for each e in s.touch(what, x, y, time): take(answer(e, time), time) end
         end,
         draw: when(time, work):
             now.time = time
             p = s.picture(time, work)
-            return {frame: p, ground: s.frame.ground, moving: s.moving, bars: s.frame.get("bars", "light")}
+            forget = now.forget
+            now.forget = []
+            return {forget: forget, frame: p, ground: s.frame.ground, moving: s.moving, bars: s.frame.get("bars", "light")}
         end,
         back: when():
             f = answer({do: "back"}, now.time)
-            if f is not none: s.take(f, now.time) end
+            if f is not none: take(f, now.time) end
             return f is none
         end
     }

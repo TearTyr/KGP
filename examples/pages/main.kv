@@ -1,6 +1,9 @@
 # An app of pages: a list that a finger moves, and a page for each of its rows. What moves and
 # what is pressed is the work of stage.kv; here stands only what there is to see.
+# The first eight pages show a picture, which the app itself writes into a file when it starts.
 #   apk build examples/pages --key KEY --kravo kravo -o pages.apk
+use sys.fs
+use math
 use "../../ui.kv"
 use "../../stage.kv"
 use "../../surface.kv"
@@ -13,6 +16,7 @@ const LINE = "#3a232d"
 # The first eight pages have another color than the rest.
 const PAGES = ["#27161e", "#7a4356"]
 const ROWS = 40
+const FILE = "picture.bmp"
 const SNAP = [0.3, 0, 0, 1]
 const SETTLE = [0.16, 1, 0.3, 1]
 const BLADES = [[NOW, 70], ["#7a4356", 110]]
@@ -46,11 +50,38 @@ to home(app):
     return ui.div().cover().bg(GROUND).key("home").enter(app.way, 0).children([bar("PAGES", "slide", 120), ui.div().grow().scroll("y").key("rows").children(rows)])
 end
 
+to art(n):
+    if n > 8: return ui.div() end
+    return ui.div().pads(0, 28).enter("rise", 200).children([ui.picture(FILE).color("#3a232d").height(220).cut(true, true)])
+end
+
+# A BMP is the one kind of picture that needs no packing: a head, and then the dots, blue first,
+# from the lowest row up.
+to write_picture():
+    wide = 240
+    high = 160
+    out = [66, 77]
+    for each n in [54 + wide * high * 3, 0, 54, 40, wide, high, 1 + 24 * 65536, 0, wide * high * 3, 2835, 2835, 0, 0]:
+        for each k in [1, 256, 65536, 16777216]: out.add(math.floor(n / k) % 256) end
+    end
+    for each y from 0 to high - 1:
+        for each x from 0 to wide - 1:
+            far = math.sqrt((x - 120) * (x - 120) + (y - 80) * (y - 80))
+            c = [90 + y, 20 + math.floor(x / 4), 60 + math.floor(x / 2)]
+            if far < 45: c = [160, 200, 40] end
+            if far > 52 and far < 56: c = [240, 240, 250] end
+            for each n in c: out.add(n) end
+        end
+    end
+    fs.write_bytes(FILE, out)
+end
+
 to page(app):
     n = app.row
     color = PAGES[ui.pick(n > 8, 1, 0)]
     return ui.div().cover().bg(color).key("page {n}").enter("cut", 0).children([
         bar("{n}", "slide", 160),
+        art(n),
         ui.div().pad(28).gap(14).key("words {n}").enter("rise", 260).children([
             ui.text("This is page {n}.").font("title").size(26).color(INK),
             ui.text("It came over the list with two blades before it. Android's way back leads to where the list was.").size(17).color(QUIET)
@@ -83,6 +114,7 @@ to answer(app, event):
 end
 
 to start():
+    write_picture()
     app = App()
     surface.run(stage.app(when(event, time): return answer(app, event) end))
 end

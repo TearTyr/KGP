@@ -38,13 +38,14 @@ With the `kravo` and the `apk` (from `android/apk.kv`) of the version that [ci.y
 ```bash
 apk key kgp.key                                                # once; never commit it
 apk build examples/first --key kgp.key --kravo ./kravo -o KGP.apk
-for f in ui font motion wire tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
+for f in ui font motion effects wire tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
 ```
 
 | File | What it does |
 |---|---|
 | `ui.kv` | The tree, the layout, and a frame as data |
 | `motion.kv` | Curves of time, springs, forms that become others |
+| `effects.kv` | Glow, blur, color split, water and your own, over the whole picture |
 | `font.kv`, `letters.kv` | Reads fonts, draws letters |
 | `paint.kv`, `png.kv` | Draws a frame without a graphics card, into a file |
 | `gpu.kv`, `surface.kv`, `wire.kv` | Draws a frame on the phone's graphics card, and hears the finger |

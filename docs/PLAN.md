@@ -526,9 +526,9 @@ Each has a default, so nothing waits. Change any of them.
 | **K1** shapes | Built. `tests/pictures.kv` compares dot for dot, on x86-64 and ARM64 |
 | **K2** letters | Built: `font.kv` reads TrueType fonts, `letters.kv` keeps each letter once. **Left:** cutting any outline into triangles |
 | **K3** Android's types | Built in Kravo: `float`, touch, OpenGL. Each name was compared with Android's own list |
-| **K4** Android surface | Built in Kravo (`Surface` in `android/host/host.kv`), started with `pages = "none"`. CI presses a button on an emulated phone and looks at the color of the screen |
+| **K4** Android surface | Built in Kravo (`Surface` in `android/host/host.kv`), started with `pages = "none"`. CI presses a button on an emulated phone, and the screen has to turn from dark to light |
 | **K5** proof on the phone | The app is ready and shows its own speed. **Nobody has run it on a real phone yet** |
-| **K8** motion | Begun: `motion.kv` has times with curves, springs, morphs and colors |
+| **K8** motion | Begun: `motion.kv` has times with curves, springs, morphs and colors; `effects.kv` the effects below |
 | **K12b** brushes | The reader was tried on 15 brushes of the owner: names, all settings and the pressure curves are read, nothing unknown is left. None of them had a picture as its tip, so that part has only seen a file made for the test. What the second curve of a setting follows (tilt or speed) is not certain |
 
 **Decided while building, and different from sections 3 and 4:**
@@ -540,10 +540,12 @@ Each has a default, so nothing waits. Change any of them.
 
 **Known gaps:** the edges of meshes are hard on the graphics card (the painter in Kravo smooths them); a screen reader sees nothing of a KGP app (K10); a second finger is not heard; text has no kerning, as in DrawnDay.
 
+**The emulator's old graphics engine** (`-gpu swiftshader_indirect`) clears the screen and then leaves out every shape, without an error. `swangle_indirect` and `lavapipe` draw all of them. Single calls worked there, and the exact reason was not looked for. If a real phone stays black, begin there.
+
 **A mistake worth knowing:** the first version of `tests/pictures.kv` drew its expected picture anew before it compared, because `kravo test` also runs the top of a file. So it could not fail. Expected pictures are now written only with `-- new`.
 
-**Effects.** What After Effects calls effects are small programs on the graphics card. Glow, blur, color changes, grain, waves and masks fit this design: the scene is drawn into a picture first, and a program changes that picture. None is built yet. They belong to K8, after L11, so that each is written once, in Kravo.
+**Effects** (`effects.kv`) change the whole finished picture, as After Effects does: glow, blur, color split, water, grain, mosaic and color tone are ready, and an app can hand in a program of its own. They run in up to seven steps, and a picture without effects costs nothing extra. An own one is written in the driver's language (GLSL, close to HLSL) until L11. **Left:** effects on one thing instead of the whole screen, masks, and an own picture as input. The painter without a graphics card leaves them out.
 
 **DrawnDay does not use the new drawing yet.** It has the layout and the screens from KGP, but a page in the WebView still draws them. It changes over at K12; its own copy of `ui.kv` goes then.
 
-**Next:** the numbers from the phone (K5), then effects (K8) and the outlines. **Needed from the owner:** `KGP.apk` tried on the phone, the two lines it shows at the bottom, and how it feels.
+**Next:** the numbers from the phone (K5), then effects on single things (K8) and the outlines. **Needed from the owner:** `KGP.apk` tried on the phone, the two lines it shows at the bottom, and how it feels.

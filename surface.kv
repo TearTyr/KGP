@@ -4,7 +4,8 @@
 #   surface.run({
 #       size: when(page, dark, time): ... end,         the sheet (paint.sheet); also when it turns
 #       touch: when(what, x, y, time): ... end,        0 down, 1 up, 2 moves, 3 taken away
-#       draw: when(time, work): return {frame, ground, moving} end,      `work`: what the last one took
+#       draw: when(time, work): return {frame, ground, moving, effects} end,
+#                                                      `work`: what the last one took; effects.kv
 #       back: when(): return true end                  true leaves the app
 #   })
 #
@@ -17,9 +18,12 @@ use "./gpu.kv"
 use "./paint.kv"
 use "./letters.kv"
 use "./wire.kv"
+use "./effects.kv"
+
+const LOOKS = 32                        # as many effects as the phone keeps
 
 to run(app):
-    now = {page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0}
+    now = {page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0, looks: {}}
     while true:
         line = sys.read_line()
         if line is none: return none end
@@ -41,6 +45,7 @@ to begin(app, now, m):
     now.page = paint.sheet(m[1] / sharp, m[2] / sharp, sharp, "#000000", 0.4663)
     # The picture of the letters is a new one over there.
     letters.clear(now.shelf)
+    now.looks = {}
     now.waiting = false
     now.changed = true
     print "gpu {json.stringify(["start", gpu.POINTS, gpu.PIECE, letters.SIDE])}"
@@ -76,7 +81,29 @@ to show_(app, now):
     end
     for each l in now.shelf.fresh: print "gpu [\"letters\",{l.x},{l.y},{l.wide},{l.high},\"{wire.bytes(l.dots)}\"]" end
     now.shelf.fresh = []
-    print "gpu [\"draw\",{length of list / gpu.NUMBERS},\"{wire.numbers(list)}\"]"
+    steps = []
+    for each e in p.get("effects", []):
+        for each s in e: steps.add(step(now, s)) end
+    end
+    if length of steps > effects.MOST: raise "{length of steps} steps of effects in one picture, and {effects.MOST} are possible" end
+    print "gpu [\"draw\",{length of list / gpu.NUMBERS},\"{wire.numbers(list)}\",{json.stringify(steps)}]"
     now.waiting = true
     now.work = sys.monotonic_ms() - begun
+end
+
+# One step of an effect: its number over there, how much smaller, and eight numbers in
+# thousandths. The program itself crosses only once.
+to step(now, s):
+    if not now.looks.has(s.source):
+        now.looks[s.source] = length of now.looks
+        if length of now.looks > LOOKS: raise "more than {LOOKS} different effects in one app" end
+        print "gpu {json.stringify(["effect", now.looks[s.source], effects.CORNERS, effects.program(s.source, now.page)])}"
+    end
+    out = [now.looks[s.source], s.smaller]
+    for each i from 0 to 7:
+        n = 0
+        if i < length of s.numbers: n = math.round(s.numbers[i] * 1000) end
+        out.add(n)
+    end
+    return out
 end

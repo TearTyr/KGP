@@ -1,0 +1,125 @@
+# Effects: small programs for the graphics card that change the whole finished picture.
+#
+# What `draw` of an app gives (surface.kv) may hold `effects`, a list that runs in its order:
+#
+#   effects: [effects.glow(0.8), effects.split(6)]            ready ones
+#   effects: [effects.own("vec4 look(vec2 at) \{ return scene(at).gbra; \}")]
+#
+# An own one is a function `look` that gives the color at a place. It can use
+#   at             the place: 0, 0 is left at the top and 1, 1 right at the bottom
+#   scene(at)      the picture as the shapes made it
+#   last(at)       the picture as the effect before left it
+#   points         how wide and high the screen is, in points
+#   N(0) to N(7)   the numbers given with it. Change them from picture to picture, and it moves.
+#   chance(at)     a number from 0 to 1, as if it were thrown
+#
+# An empty list costs nothing. Each effect colors the whole screen once more, so a blur works on
+# a picture of a quarter of the width and height.
+#
+# shortcut: in the language of the driver, until KGP translates them from Kravo (L11). The
+# painter without a graphics card (paint.kv) leaves effects out.
+
+const MOST = 7                          # steps in one picture
+
+const CORNERS = "#version 300 es
+out vec2 v_at;
+void main() \{
+  vec2 p = vec2(gl_VertexID == 1 ? 2 : 0, gl_VertexID == 2 ? 2 : 0);
+  v_at = vec2(p.x, 1. - p.y);
+  gl_Position = vec4(p * 2. - 1., 0, 1);
+\}"
+
+const HEAD = "#version 300 es
+precision highp float;
+uniform sampler2D u_scene, u_last;
+uniform ivec4 u_a, u_b;
+in vec2 v_at;
+out vec4 v_color;
+float n_[8];
+#define N(i) n_[i]
+vec4 scene(vec2 at) \{ return texture(u_scene, vec2(at.x, 1. - at.y)); \}
+vec4 last(vec2 at) \{ return texture(u_last, vec2(at.x, 1. - at.y)); \}
+float chance(vec2 at) \{ return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453); \}
+"
+
+const BLUR = "vec4 look(vec2 at) \{
+  vec2 way = vec2(N(0), N(1)) / 12. / points;
+  vec3 sum = vec3(0);
+  float all = 0.;
+  for (int i = -12; i <= 12; i++) \{
+    float w = exp(-float(i * i) / 48.);
+    sum += w * max(last(at + way * float(i)).rgb - N(2), 0.);
+    all += w;
+  \}
+  return vec4(sum / all, 1);
+\}"
+const ADD = "vec4 look(vec2 at) \{ return scene(at) + last(at) * N(0); \}"
+const SPLIT = "vec4 look(vec2 at) \{
+  vec2 off = vec2(N(0), N(1)) / points;
+  return vec4(last(at - off).r, last(at).g, last(at + off).b, 1);
+\}"
+const WATER = "vec4 look(vec2 at) \{
+  vec2 p = at * points;
+  return last(at + N(0) / points * sin(p.yx / N(1) * 6.2832 + N(2)));
+\}"
+const GRAIN = "vec4 look(vec2 at) \{ return last(at) + (chance(at + fract(N(1))) - .5) * N(0); \}"
+const MOSAIC = "vec4 look(vec2 at) \{ vec2 n = points / N(0); return last((floor(at * n) + .5) / n); \}"
+const TONE = "vec4 look(vec2 at) \{
+  vec3 c = last(at).rgb;
+  c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, N(0));
+  return vec4((c - .5) * N(1) + .5 + N(2), 1);
+\}"
+
+# `smaller`: on a picture so many times less wide and high.
+to own(source, numbers = [], smaller = 1): return [{source: source, numbers: numbers, smaller: smaller}] end
+
+# Soft in all directions, so many points far.
+to blur(far): return both(far, 0) end
+
+# What is brighter than `from` (0 to 1) shines: how much, and how far in points.
+to glow(much, far = 40, from = 0.35):
+    out = both(far, from)
+    out.add(own(ADD, [much])[0])
+    return out
+end
+
+to both(far, from): return [own(BLUR, [far, 0, from], 4)[0], own(BLUR, [0, far, 0], 4)[0]] end
+
+# Red and blue drift apart, by so many points.
+to split(x, y = 0): return own(SPLIT, [x, y]) end
+
+# Waves as in water: how high and how long in points, and how far on their way.
+to water(high, long, turn): return own(WATER, [high, long, turn]) end
+
+to grain(much, turn): return own(GRAIN, [much, turn]) end
+
+to mosaic(size): return own(MOSAIC, [size]) end
+
+# 1, 1 and 0 change nothing. Color 0 is gray.
+to tone(color, contrast, light): return own(TONE, [color, contrast, light]) end
+
+# The whole program for the driver.
+to program(source, page):
+    return HEAD + "const vec2 points = vec2({num_(page.wide / page.sharp)}, {num_(page.high / page.sharp)});\n" + source + "\nvoid main() \{
+  for (int i = 0; i < 4; i++) \{ n_[i] = float(u_a[i]) / 1000.; n_[i + 4] = float(u_b[i]) / 1000.; \}
+  v_color = vec4(clamp(look(v_at).rgb, 0., 1.), 1);
+\}"
+end
+
+# With a point in it, as the driver wants it.
+to num_(n):
+    t = text(n)
+    if "." in t: return t end
+    return t + ".0"
+end
+
+test "an effect is a list of steps, and each has its numbers":
+    assert blur(20).map(when(s): return s.numbers end) is [[20, 0, 0], [0, 20, 0]]
+    assert length of glow(1) is 3
+    assert glow(0.5)[2].numbers is [0.5]
+end
+
+test "a size is written as the driver wants it":
+    page = {wide: 800, high: 1001, sharp: 2}
+    assert "vec2(400.0, 500.5)" in program("", page)
+end

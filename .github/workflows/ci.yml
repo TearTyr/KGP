@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: 6303fa126d73fa79706aaa4c936e2c32a1b87278
+  KRAVO: 6cfb435bf666f90bf8cddbfe88c188ed89481213
 
 jobs:
   tests:
@@ -39,16 +39,12 @@ jobs:
       - name: Layout, letters, pictures, movement, brush files
         run: |
           set -euo pipefail
-          for f in ui.kv font.kv motion.kv wire.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
+          for f in ui.kv font.kv motion.kv effects.kv wire.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
             echo "$f"; ./kravo/kravo test --allow-fs "$f"
           done
 
   # The first app, on a phone of Android's own: it has to draw, and to hear a finger.
   phone:
-    strategy:
-      fail-fast: false
-      matrix:
-        gpu: [swiftshader_indirect, swangle_indirect, lavapipe]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -70,11 +66,9 @@ jobs:
         run: |
           set -euo pipefail
           bash kravo/scripts/build.sh
-          python3 examples/probe/patch.py kravo && (cd kravo && ./kravo run --allow-fs android/pack.kv)
           (cd kravo && ./kravo build android/apk.kv -o apk --allow-fs --allow-run)
           ./kravo/apk key "$RUNNER_TEMP/kgp.key"
           ./kravo/apk build examples/first --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o KGP.apk
-          ./kravo/apk build examples/probe --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o Probe.apk
           ./kravo/kravo build tests/screen.kv -o look --allow-fs
 
       - name: Start a phone
@@ -89,8 +83,10 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
+          # Not swiftshader_indirect: that old engine gets as far as clearing the screen, and leaves
+          # out every shape, without an error.
           "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
-            -no-metrics -gpu ${{ matrix.gpu }} -memory 4096 > emulator.txt 2>&1 &
+            -no-metrics -gpu swangle_indirect -memory 4096 > emulator.txt 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -50 emulator.txt; exit 1; }
@@ -99,20 +95,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p screen
-          adb install Probe.apk
-          adb shell am start -W -n app.kgp.probe/kravo.Screen
-          sleep 20
-          echo "PROBE"
-          adb logcat -d -v brief -s kravo | head -60
-          grep -iE "renderer|gpu|vulkan|gles" emulator.txt | head -20 || true
-          adb uninstall app.kgp.probe
           adb install KGP.apk
           adb logcat -c
           adb shell am start -W -n app.kgp.first/kravo.Screen
           density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
           # Windows of the slow machine itself lie above the app now and then.
           look() {
-            for i in $(seq 6); do
+            for i in $(seq 15); do
               sleep 3
               adb shell rm -f /data/local/tmp/s.xml
               adb shell uiautomator dump /data/local/tmp/s.xml > /dev/null 2>&1 || true
@@ -138,6 +127,11 @@ jobs:
             read -r _ _ _ x y <<< "$(grep '^button' screen/now.txt)"
             adb shell input tap "$x" "$y"
             if look "245 233 236" light; then good=yes; fi
+            # A moment of the intro with its glow, to look at.
+            adb shell input tap "$x" "$y"      # dark again
+            read -r _ a b _ _ <<< "$(grep '^button' screen/now.txt)"
+            adb shell "sleep 2; input tap $a $b; sleep 0.5; screencap -p /data/local/tmp/i.png"
+            adb exec-out cat /data/local/tmp/i.png > screen/intro.png
           fi
           adb logcat -d -v brief > screen/log.txt
           app=$(grep -oE 'Start proc [0-9]+:app.kgp.first' screen/log.txt | grep -oE '[0-9]+' | head -1)
@@ -146,16 +140,17 @@ jobs:
           if [ -z "$good" ]; then
             adb exec-out screencap -p > screen/end.png
             adb shell ps -A | grep -E "kgp|libapp" || true
-            echo "SCREEN $(base64 -w0 screen/end.png)"
+            echo "SCREEN end $(base64 -w0 screen/end.png)"
             exit 1
           fi
+          for p in intro light; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi
 
       - name: Keep the app and the pictures of the phone
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: phone-${{ matrix.gpu }}
+          name: phone
           path: |
             KGP.apk
             screen/

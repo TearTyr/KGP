@@ -3,6 +3,7 @@
 use math
 use "../../ui.kv"
 use "../../motion.kv"
+use "../../effects.kv"
 use "../../surface.kv"
 
 const DARK = {ground: "#160d11", ink: "#f5e9ec", quiet: "#b89aa4", raised: "#27161e"}
@@ -147,7 +148,22 @@ to picture(app, time):
     still = app.spring.still() and fresh is empty and t > DONE + 300 and not app.clock
     for each p in app.presses: still = still and p.still() end
     for each s in app.shaken: still = still and time - s > 2200 end
-    return {frame: f, ground: ground, moving: not still}
+    return {frame: f, ground: ground, moving: not still, effects: shine(app, t, time)}
+end
+
+# The lines glow while they fly, and a hard shake pulls the colors apart. Nothing else costs
+# anything: a menu that stands still has no effects.
+to shine(app, t, time):
+    out = []
+    glow = motion.at(t, 0, 300) * (1 - motion.at(t, 1500, 700, "soft"))
+    if glow > 0: out.add(effects.glow(glow * 0.9 * (1 - app.spring.value), 50)) end
+    since = time - app.shaken[3]
+    if since < 900 and app.shaken[3] - app.shaken[0] is 180:
+        left = math.exp(-since / 250)
+        out.add(effects.water(5 * left, 160, since * 0.02))
+        out.add(effects.split(7 * left))
+    end
+    return out
 end
 
 to total(list):

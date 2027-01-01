@@ -10,7 +10,7 @@ const LARGE = 1600
 
 # `orders` are lines for the other side. `runs` are three numbers for each run of shapes: the first
 # one, how many, and the place of their picture or -1.
-to shelf(): return {known: {}, taken: [], orders: [], runs: [], ticket: 0, turn: 0} end
+to shelf(): return {folder: "", known: {}, taken: [], orders: [], runs: [], ticket: 0, turn: 0} end
 
 # The other side has nothing any more. No number of an order comes twice: `ticket` is the time.
 to clear(s, ticket):
@@ -51,7 +51,7 @@ to wanted(s, file, most):
     s.ticket += 1
     s.known[key] = {place: place, ticket: s.ticket, wide: 0, high: 0, dots: most * most, used: s.turn}
     s.taken[place] = key
-    s.orders.add(["picture", place, s.ticket, file, most])
+    s.orders.add(["picture", place, s.ticket, s.folder + file, most])
     return s.known[key]
 end
 

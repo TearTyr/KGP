@@ -15,7 +15,21 @@
 #                                                      number of the one that came or went
 #       away: when(): ... end,                         nobody sees the app: keep what must not be
 #                                                      lost now, because Android may end it
-#       here: when(time): ... end                      it is seen again
+#       here: when(time): ... end,                     it is seen again
+#       phone: when(p): ... end,                       before `size` and `here`: `time`, `today` as
+#                                                      "2027-01-04" and `tomorrow`, when that day ends,
+#                                                      as the phone's clock has them, in milliseconds
+#                                                      since 1970; `text`, how large the user wants
+#                                                      letters, 1 as usual; `still`, no movement is
+#                                                      wanted; `may_notify`; `opened`, the reminder
+#                                                      that opened the app, or "". Later in the day:
+#                                                      surface.calendar(p.said, time)
+#       clock: when(time): ... end,                    the time of `wake` is over
+#       told: when(what, words, good): ... end,        the answer to an ask, or why there is none
+#       folder: "saved/"                               where the files of pictures are
+#   Two more things may stand in the answer to `draw`:
+#       wake: 1000                                     call `clock` in so many milliseconds, -1 never
+#       asks: [["photo", true, 2000]]                  what Android shall do; host.kv of Kravo has the list
 #   })
 #
 # The sheet is the whole screen. `ui.SCREEN.edges` says how much of it lies under Android's bars and
@@ -46,12 +60,14 @@ const WHAT = ["down", "up", "moves", "taken", "", "down", "up"]
 to fresh():
     return {
         page: none, shelf: letters.shelf(), seen: pictures.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0,
-        looks: {}, edges: [0, 0, 0, 0], dark: false, bars: "", first: -1, away: false
+        phone: none, looks: {}, edges: [0, 0, 0, 0], dark: false, bars: "", first: -1, away: false
     }
 end
 
 to run(app):
     now = fresh()
+    now.seen.folder = app.get("folder")
+    if now.seen.folder is none: now.seen.folder = "" end
     while true:
         line = sys.read_line()
         if line is none: return none end
@@ -63,6 +79,10 @@ to run(app):
             "tick" -> tick(now, m)
             "back" -> back(app, now)
             "picture" -> came(now, m)
+            "phone" -> phone(app, now, m[1])
+            "wake" -> clock(app, now, m)
+            "answer" -> told(app, now, m)
+            "trouble" -> told(app, now, m)
             "away" -> away(app, now)
             "here" -> here(app, now, m)
             default -> none
@@ -154,6 +174,54 @@ to tick(now, m):
     now.waiting = false
 end
 
+to phone(app, now, p):
+    now.phone = p
+    now.changed = true
+    if app.has("phone"): app.phone(calendar(p, p.up)) end
+end
+
+# What the clock on the wall says at `time`, which counts from when the phone was switched on.
+to calendar(p, time):
+    out = {time: p.now + time - p.up, text: math.round(p.text / 10.24) / 100, still: p.still, may_notify: p.may_notify, opened: p.opened, said: p}
+    here_ = out.time + p.east * 60000
+    day = math.floor(here_ / 86400000)
+    out.today = date_of(day)
+    out.tomorrow = out.time + (day + 1) * 86400000 - here_
+    return out
+end
+
+# Days since 1970 as "2027-01-04" (Howard Hinnant's way: years begin in March).
+to date_of(days):
+    z = days + 719468
+    era = math.floor(z / 146097)
+    left = z - era * 146097
+    year = math.floor((left - math.floor(left / 1460) + math.floor(left / 36524) - math.floor(left / 146096)) / 365)
+    left -= 365 * year + math.floor(year / 4) - math.floor(year / 100)
+    m = math.floor((5 * left + 2) / 153)
+    day = left - math.floor((153 * m + 2) / 5) + 1
+    month = m + 3
+    if m >= 10: month = m - 9 end
+    year += era * 400
+    if month <= 2: year += 1 end
+    return "{year}-{in_two(month)}-{in_two(day)}"
+end
+
+to in_two(n):
+    if n < 10: return "0{n}" end
+    return "{n}"
+end
+
+to clock(app, now, m):
+    now.time = m[1]
+    now.changed = true
+    if app.has("clock"): app.clock(now.time) end
+end
+
+to told(app, now, m):
+    now.changed = true
+    if app.has("told"): app.told(m[1], m[2], m[0] is "answer") end
+end
+
 to came(now, m):
     pictures.came(now.seen, m[1], m[2], m[3])
     now.changed = true
@@ -186,6 +254,12 @@ to show_(app, now):
     if bars is not now.bars:
         now.bars = bars
         print "gpu [\"bars\",{bars is "dark"}]"
+    end
+    if p.has("wake") and p.wake is not none: print "gpu [\"wake\",{math.round(p.wake)}]" end
+    for each a in p.get("asks", []):
+        line = ["ask"]
+        for each part in a: line.add(part) end
+        print "gpu {json.stringify(line)}"
     end
     steps = []
     for each e in p.get("effects", []):
@@ -261,4 +335,15 @@ test "nothing is drawn for nobody, and it is told when the app is seen again":
     assert now.away
     here(app, now, ["here", 90])
     assert not now.away and not now.waiting and now.changed and told is ["away", 90]
+end
+
+test "the day is that of the clock on the wall":
+    assert date_of(0) is "1970-01-01" and date_of(19782) is "2024-02-29" and date_of(20820) is "2027-01-02"
+    assert date_of(-1) is "1969-12-31" and date_of(11016) is "2000-02-29" and date_of(47540) is "2100-02-28" and date_of(47541) is "2100-03-01"
+    # Half past eleven in the evening in Berlin; the phone was switched on 5 seconds ago.
+    p = {now: 1798756200000, up: 5000, east: 60, text: 1229, still: false, may_notify: true, opened: ""}
+    a = calendar(p, 5000)
+    assert a.today is "2026-12-31" and a.tomorrow - a.time is 1800000 and a.text is 1.2
+    a = calendar(p, 5000 + 1800000)
+    assert a.today is "2027-01-01" and a.tomorrow - a.time is 86400000
 end

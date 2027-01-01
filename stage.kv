@@ -506,10 +506,15 @@ end
 # shortcut: there is no keyboard (K10) and no clock that wakes it up, until the surface has them
 to app(answer):
     s = Stage()
-    now = {time: 0, forget: []}
-    # `forget` in a frame: pictures whose files have changed. That counts once.
+    now = {time: 0, forget: [], asks: [], wake: none}
+    # `forget`, `asks` and `wake` in a frame (surface.kv) count once.
     take = when(f, time):
-        if f is not none: for each file in f.get("forget", []): now.forget.add(file) end end
+        if f is not none:
+            for each name in ["forget", "asks"]:
+                for each one in f.get(name, []): now[name].add(one) end
+            end
+            now.wake = f.get("wake", now.wake)
+        end
         s.take(f, time)
     end
     return {
@@ -530,15 +535,20 @@ to app(answer):
         draw: when(time, work):
             now.time = time
             p = s.picture(time, work)
-            forget = now.forget
+            out = {forget: now.forget, asks: now.asks, wake: now.wake, frame: p, ground: s.frame.ground, moving: s.moving, bars: s.frame.get("bars", "light")}
             now.forget = []
-            return {forget: forget, frame: p, ground: s.frame.ground, moving: s.moving, bars: s.frame.get("bars", "light")}
+            now.asks = []
+            now.wake = none
+            return out
         end,
         back: when():
             f = answer({do: "back"}, now.time)
             if f is not none: take(f, now.time) end
             return f is none
-        end
+        end,
+        # For what else an app hears: {do, ...} as `answer` takes it.
+        tell: when(event, time): take(answer(event, time), time) end,
+        stage: s
     }
 end
 

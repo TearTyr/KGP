@@ -3,7 +3,7 @@
 Screens, motion graphics and drawing for [Kravo](https://github.com/TearTyr/Kravo), written in Kravo and nothing else.
 One program becomes an Android app or a Windows EXE, with no HTML, CSS or JavaScript, no Kotlin and no game engine. Its model is GPUI, which draws the editor Zed.
 
-**Status, 1 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. Nobody has run it on a real phone yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
+**Status, 1 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. [examples/pages](examples/pages/main.kv) is an app of pages: a list that a finger moves, and pages that come and go. Nobody has run them on a real phone yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## What it is for
 
@@ -23,6 +23,7 @@ mechanics of Clip Studio Paint, compressed into a phone and made for a finger, a
 | A Kravo app runs on a real phone | **Works**, since today: DrawnDay, still with web pages, on a Redmi Note 13 Pro 5G |
 | Design, research and roadmap of KGP | **Done** |
 | Shapes, letters, movement and touch on Android, without a web page (K1 to K4) | **Built**, tested on an emulated phone |
+| Pages that come and go, lists, presses and sliders without a web page (`stage.kv`) | **Built**; on 237,000 steps of a random finger it does the same as DrawnDay's page |
 | Reader for Clip Studio brushes (part of K12b) | **Built**, reads the owner's 15 brushes |
 | The rest of part one: numbers from a real phone, and the same as an EXE (K5 to K7) | Next |
 | Part two: motion, controls, text input (K8 to K11) | Planned |
@@ -38,13 +39,15 @@ With the `kravo` and the `apk` (from `android/apk.kv`) of the version that [ci.y
 ```bash
 apk key kgp.key                                                # once; never commit it
 apk build examples/first --key kgp.key --kravo ./kravo -o KGP.apk
-for f in ui font motion effects wire tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
+apk build examples/pages --key kgp.key --kravo ./kravo -o pages.apk
+for f in ui font motion stage effects wire tests/layout tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
 ```
 
 | File | What it does |
 |---|---|
 | `ui.kv` | The tree, the layout, and a frame as data |
 | `motion.kv` | Curves of time, springs, forms that become others |
+| `stage.kv` | What moves between two frames, and what a finger does: pages, blades, lists, presses, sliders |
 | `effects.kv` | Glow, blur, color split, water and your own, over the whole picture |
 | `font.kv`, `letters.kv` | Reads fonts, draws letters |
 | `paint.kv`, `png.kv` | Draws a frame without a graphics card, into a file |

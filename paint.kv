@@ -5,6 +5,7 @@ use math
 use "./letters.kv"
 
 const FREE = 1000000
+const PRESSED = 0.55                    # how much is left of what a finger is on
 
 # --- one dot ---
 
@@ -55,7 +56,7 @@ to windows(groups):
             edge[0] = math.max(edge[0], g.mask[0])
             edge[1] = math.min(edge[1], g.mask[1])
         end
-        out.add({box: room, edge: edge})
+        out.add({x: 0, y: 0, s: 1, o: 1, box: room, edge: edge})
     end
     return out
 end
@@ -284,21 +285,90 @@ to paint(frame, page, shelf):
     c = rgb(page.ground)
     page.dots = []
     repeat page.wide * page.high times: page.dots.add(c[0] * 65536 + c[1] * 256 + c[2]) end
-    seen_of = windows(frame.groups)
-    for each item in frame.items:
-        w = seen_of[item.g]
-        dim = item.get("dim", 1)
-        match item.k:
-            "box" -> box(page, w, item, dim)
-            "line" -> stroke(page, w, item, dim)
-            "mesh" -> mesh(page, w, item, dim)
-            "text" -> words(page, w, item, dim, shelf)
-            # shortcut: a picture is its color until there are readers for its files (K13, K15)
-            "picture" -> picture(page, w, item, dim)
-            default -> none
-        end
+    for each layer in layers_of(frame):
+        for each item in layer.items: one(page, layer, item, shelf) end
     end
     return page.dots
+end
+
+# What is drawn, from the bottom up: a frame by itself, or several that stage.kv has put together.
+to layers_of(frame):
+    if frame.has("layers"): return frame.layers end
+    return [{items: frame.items, places: windows(frame.groups), touched: none}]
+end
+
+# How much of an item is there. 0 also when its place is not seen at all.
+to dim_of(layer, item, page):
+    p = layer.places[item.g]
+    if p.edge[0] >= p.edge[1]: return 0 end
+    if item.has("box") and not (p.y is 0 and p.box[1] < 0 and p.box[3] > page.high):
+        top = item.box[1] * p.s + p.y
+        if top > p.box[3] + 1 or top + item.box[3] * p.s < p.box[1] - 1: return 0 end
+        if top * page.sharp > page.high + 1 or (top + item.box[3] * p.s) * page.sharp < -1: return 0 end
+    else if item.k is "text":
+        line = item.y * p.s + p.y
+        size = item.size * p.s
+        if line - size > p.box[3] + 1 or line + size < p.box[1] - 1: return 0 end
+        if (line - size) * page.sharp > page.high + 1 or (line + size) * page.sharp < -1: return 0 end
+    end
+    dim = item.get("dim", 1) * p.o
+    if layer.touched is not none and item.get("t", -1) is layer.touched: dim *= PRESSED end
+    return dim
+end
+
+# The item where its group is now.
+# shortcut: letters are drawn anew for each size that they pass through, until an app lets
+# something with words in it grow
+to moved(item, p):
+    if p.x is 0 and p.y is 0 and p.s is 1: return item end
+    out = {}
+    for each name in item: out[name] = item[name] end
+    s = p.s
+    if item.has("box"):
+        b = item.box
+        out.box = [b[0] * s + p.x, b[1] * s + p.y, b[2] * s, b[3] * s]
+        if s is not 1:
+            out.cut = item.cut.map(when(c): return c * s end)
+            out.round = item.get("round", 0) * s
+            if item.has("border"): out.border = [item.border[0] * s, item.border[1]] end
+        end
+    else if item.k is "text":
+        out.x = item.x * s + p.x
+        out.y = item.y * s + p.y
+        out.size = item.size * s
+        out.space = item.space * s
+    else:
+        for each name in ["points", "to"]:
+            if item.has(name):
+                list = []
+                for each i from 0 to length of item[name] / 2 - 1:
+                    list.add(item[name][i * 2] * s + p.x)
+                    list.add(item[name][i * 2 + 1] * s + p.y)
+                end
+                out[name] = list
+            end
+        end
+        if item.k is "line" and s is not 1:
+            if item.width is a list: out.width = item.width.map(when(n): return n * s end) else: out.width = item.width * s end
+        end
+    end
+    return out
+end
+
+to one(page, layer, item, shelf):
+    w = layer.places[item.g]
+    dim = dim_of(layer, item, page)
+    if dim <= 0: return none end
+    item = moved(item, w)
+    match item.k:
+        "box" -> box(page, w, item, dim)
+        "line" -> stroke(page, w, item, dim)
+        "mesh" -> mesh(page, w, item, dim)
+        "text" -> words(page, w, item, dim, shelf)
+        # shortcut: a picture is its color until there are readers for its files (K13, K15)
+        "picture" -> picture(page, w, item, dim)
+        default -> none
+    end
 end
 
 to picture(page, w, item, dim):

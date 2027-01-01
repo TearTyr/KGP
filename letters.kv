@@ -3,8 +3,9 @@ use math
 use "./font.kv"
 
 const SIDE = 1024
+const LINES = 500                       # as many lines are kept as they were set out
 
-to shelf(): return {fonts: {}, known: {}, x: 0, y: 0, row: 0, fresh: [], full: false} end
+to shelf(): return {fonts: {}, known: {}, lines: {}, kept: 0, x: 0, y: 0, row: 0, fresh: [], full: false} end
 
 # One letter in dots: where it stands in the picture, and where from the pen it belongs.
 to letter(shelf, name, size, c, shift):
@@ -36,6 +37,8 @@ end
 to clear(shelf):
     for each k in ["x", "y", "row"]: shelf[k] = 0 end
     shelf.known = {}
+    shelf.lines = {}
+    shelf.kept = 0
     shelf.fresh = []
     shelf.full = false
 end
@@ -45,15 +48,40 @@ to set_out(shelf, item, sharp):
     out = []
     low = math.round(item.y * sharp)
     x = item.x * sharp
+    begin = math.floor(x)
+    line = line_of(shelf, item, sharp, x - begin)
+    for each i from 0 to length of line / 3 - 1:
+        out.add(line[i * 3])
+        out.add(begin + line[i * 3 + 1])
+        out.add(low - line[i * 3 + 2])
+    end
+    return out
+end
+
+# The same from the pen on, which stands at `x`, a part of one dot. A list that scrolls asks for
+# the same lines again in each picture.
+to line_of(shelf, item, sharp, x):
+    id = "{item.font} {item.size * sharp} {item.space} {x} {item.words}"
+    kept = shelf.lines.get(id)
+    if kept is not none: return kept end
+    out = []
     for each c in item.words:
         whole = math.floor(x)
         l = letter(shelf, item.font, item.size * sharp, c, math.floor((x - whole) * 4))
         if l.wide > 0:
             out.add(l)
             out.add(whole + l.left)
-            out.add(low - l.up)
+            out.add(l.up)
         end
         x += font.far(shelf.fonts[item.font], c) * item.size * sharp / 1000 + item.space * sharp
     end
+    # Without room some letters are missing, and all begins anew.
+    if shelf.full: return out end
+    if shelf.kept is LINES:
+        shelf.lines = {}
+        shelf.kept = 0
+    end
+    shelf.lines[id] = out
+    shelf.kept += 1
     return out
 end

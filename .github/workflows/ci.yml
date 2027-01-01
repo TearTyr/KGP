@@ -39,7 +39,7 @@ jobs:
       - name: Layout, letters, pictures, movement, brush files
         run: |
           set -euo pipefail
-          for f in ui.kv font.kv motion.kv effects.kv wire.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
+          for f in ui.kv font.kv motion.kv stage.kv effects.kv wire.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
             echo "$f"; ./kravo/kravo test --allow-fs "$f"
           done
 
@@ -69,6 +69,7 @@ jobs:
           (cd kravo && ./kravo build android/apk.kv -o apk --allow-fs --allow-run)
           ./kravo/apk key "$RUNNER_TEMP/kgp.key"
           ./kravo/apk build examples/first --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o KGP.apk
+          ./kravo/apk build examples/pages --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o pages.apk
           ./kravo/kravo build tests/screen.kv -o look --allow-fs
 
       - name: Start a phone
@@ -91,7 +92,7 @@ jobs:
           timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -50 emulator.txt; exit 1; }
 
-      - name: The app draws, and a press makes it light
+      - name: The apps draw, and hear a finger
         run: |
           set -euo pipefail
           mkdir -p screen
@@ -148,7 +149,41 @@ jobs:
             echo "SCREEN end $(base64 -w0 screen/end.png)"
             exit 1
           fi
-          for p in intro light; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
+          # An app of pages (stage.kv): a press opens a page, Android's way back leads to the list,
+          # and when a finger has moved that, the same place opens another page.
+          good=
+          adb install pages.apk
+          adb shell am force-stop app.kgp.first
+          adb shell am start -W -n app.kgp.pages/kravo.Screen
+          read -r wide high <<< "$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')"
+          at="$((wide / 2)) $((high / 2))"
+          # A lost tap is tried again, as above.
+          page() {
+            for try in 1 2; do
+              # shellcheck disable=SC2086
+              adb shell input tap $at
+              if look "$1" "$2"; then return 0; fi
+              echo "::warning::A tap did nothing."
+            done
+            return 1
+          }
+          if look "22 13 17" list && page "39 22 30" first; then
+            adb shell input keyevent BACK
+            if look "22 13 17" back; then
+              adb shell input swipe $((wide / 2)) $((high * 8 / 10)) $((wide / 2)) $((high * 2 / 10)) 150
+              if look "22 13 17" moved && page "122 67 86" second; then good=yes; fi
+            fi
+          fi
+          adb logcat -d -v brief > screen/log2.txt
+          rm -f screen/now.raw
+          if [ -z "$good" ]; then
+            adb exec-out screencap -p > screen/end.png
+            grep -E "AndroidRuntime|kravo" screen/log2.txt | cut -c1-300 | tail -60
+            echo "SCREEN end $(base64 -w0 screen/end.png)"
+            exit 1
+          fi
+          if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log2.txt; then exit 1; fi
+          for p in intro light moved second; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi
 
       - name: Keep the app and the pictures of the phone
@@ -158,5 +193,6 @@ jobs:
           name: phone
           path: |
             KGP.apk
+            pages.apk
             screen/
           if-no-files-found: ignore

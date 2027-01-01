@@ -14,6 +14,7 @@ const LETTER = 1
 const LINE = 2
 const CORNERS = 3
 const FRAME_ONLY = 4
+const EVERYWHERE = {box: [-paint.FREE, -paint.FREE, paint.FREE, paint.FREE], edge: [-paint.FREE, paint.FREE]}
 const SHADE_RIGHT = 5
 const SHADE_DOWN = 6
 
@@ -116,71 +117,77 @@ to shapes(frame, page, shelf):
     out = []
     s = page.sharp * FINE
     fine = when(n): return math.round(n * s) end
-    clips = paint.windows(frame.groups).map(when(w):
+    clip_of = when(w):
         list = w.box.map(fine)
         for each e in w.edge: list.add(fine(e)) end
         list.add(math.round(page.lean * 65536))
         list.add(0)
         return list
-    end)
+    end
+    layers = paint.layers_of(frame)
     # Twelve numbers of the shape, its three colors, its kind and how much of it is there.
-    add = when(list, g, kind, dim):
+    add = when(list, clip, kind, dim):
         for each n in list: out.add(n) end
         out.add(kind * 256 + math.round(255 * paint.part_of(dim)))
-        for each n in clips[g]: out.add(n) end
+        for each n in clip: out.add(n) end
     end
     ground = one(page.ground)
-    add([0, 0, page.wide * FINE, page.high * FINE, 0, 0, 0, 0, 0, 0, 0, 0, ground, 0, 0], 0, BOX, 1)
-    for each item in frame.items:
-        dim = item.get("dim", 1)
-        if item.k is "box" or item.k is "picture":
-            b = item.box
-            if b[2] <= 0 or b[3] <= 0: continue end
-            kind = BOX
-            fill = 0
-            thick = 0
-            line = 0
-            if item.fill is not none: fill = one(item.fill) else: kind = FRAME_ONLY end
-            if item.has("border"):
-                thick = fine(item.border[0])
-                line = one(item.border[1])
-            end
-            if item.has("shade"):
-                kind = SHADE_DOWN
-                if item.shade[0] is -2: kind = SHADE_RIGHT end
-                line = one(item.shade[1])
-                # How much of the first color there is: nothing where no color was given.
-                thick = FINE
-                if item.fill is none:
-                    fill = line
-                    thick = 0
+    add([0, 0, page.wide * FINE, page.high * FINE, 0, 0, 0, 0, 0, 0, 0, 0, ground, 0, 0], clip_of(EVERYWHERE), BOX, 1)
+    for each layer in layers:
+        clips = layer.places.map(clip_of)
+        for each item in layer.items:
+            dim = paint.dim_of(layer, item, page)
+            if dim <= 0: continue end
+            item = paint.moved(item, layer.places[item.g])
+            if item.k is "box" or item.k is "picture":
+                b = item.box
+                if b[2] <= 0 or b[3] <= 0: continue end
+                kind = BOX
+                fill = 0
+                thick = 0
+                line = 0
+                if item.fill is not none: fill = one(item.fill) else: kind = FRAME_ONLY end
+                if item.has("border"):
+                    thick = fine(item.border[0])
+                    line = one(item.border[1])
                 end
-                add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], item.g, kind, dim)
-            else if kind is BOX or thick > 0:
-                add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], item.g, kind, dim)
-            end
-        else if item.k is "text":
-            color = one(item.color)
-            set = letters.set_out(shelf, item, page.sharp)
-            for each i from 0 to length of set / 3 - 1:
-                l = set[i * 3]
-                add([set[i * 3 + 1] * FINE, set[i * 3 + 2] * FINE, l.wide * FINE, l.high * FINE, 0, 0, 0, 0, l.x, l.y, 0, 0, color, 0, 0], item.g, LETTER, dim)
-            end
-        else if item.k is "line":
-            for each p in paint.pieces(item):
-                add([fine(p[0]), fine(p[1]), fine(p[2]), fine(p[3]), fine(p[4] * 2), fine(p[5] * 2), 0, 0, 0, 0, 0, 0, whole(p[6]), whole(p[7]), 0], item.g, LINE, dim)
-            end
-        else if item.k is "mesh":
-            p = item.points
-            if item.has("to"): p = paint.mixed(p, item.to, item.part) end
-            colors = item.colors.map(one)
-            c = item.corners
-            # shortcut: their edges are hard, until the card draws four samples for each dot (K5)
-            for each t from 0 to length of c / 3 - 1:
-                a = c[t * 3]
-                b = c[t * 3 + 1]
-                d = c[t * 3 + 2]
-                add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, colors[a], colors[b], colors[d]], item.g, CORNERS, dim)
+                if item.has("shade"):
+                    kind = SHADE_DOWN
+                    if item.shade[0] is -2: kind = SHADE_RIGHT end
+                    line = one(item.shade[1])
+                    # How much of the first color there is: nothing where no color was given.
+                    thick = FINE
+                    if item.fill is none:
+                        fill = line
+                        thick = 0
+                    end
+                    add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], clips[item.g], kind, dim)
+                else if kind is BOX or thick > 0:
+                    add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], clips[item.g], kind, dim)
+                end
+            else if item.k is "text":
+                color = one(item.color)
+                set = letters.set_out(shelf, item, page.sharp)
+                for each i from 0 to length of set / 3 - 1:
+                    l = set[i * 3]
+                    add([set[i * 3 + 1] * FINE, set[i * 3 + 2] * FINE, l.wide * FINE, l.high * FINE, 0, 0, 0, 0, l.x, l.y, 0, 0, color, 0, 0], clips[item.g], LETTER, dim)
+                end
+            else if item.k is "line":
+                for each p in paint.pieces(item):
+                    add([fine(p[0]), fine(p[1]), fine(p[2]), fine(p[3]), fine(p[4] * 2), fine(p[5] * 2), 0, 0, 0, 0, 0, 0, whole(p[6]), whole(p[7]), 0], clips[item.g], LINE, dim)
+                end
+            else if item.k is "mesh":
+                p = item.points
+                if item.has("to"): p = paint.mixed(p, item.to, item.part) end
+                colors = item.colors.map(one)
+                c = item.corners
+                # shortcut: their edges are hard, until the card draws four samples for each dot (K5)
+                for each t from 0 to length of c / 3 - 1:
+                    a = c[t * 3]
+                    b = c[t * 3 + 1]
+                    d = c[t * 3 + 2]
+                    add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, colors[a], colors[b], colors[d]], clips[item.g], CORNERS, dim)
+                end
             end
         end
     end

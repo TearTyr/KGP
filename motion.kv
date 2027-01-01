@@ -18,6 +18,18 @@ to at(time, start, over, way = "out"):
     return 1 - u * u * u
 end
 
+# The same along a curve of four numbers, as [0.3, 0, 0, 1]: two handles between the corners.
+to eased(curve, t):
+    at_ = when(a, b, k): return 3 * a * k * (1 - k) * (1 - k) + 3 * b * k * k * (1 - k) + k * k * k end
+    low = 0
+    high = 1
+    repeat 22 times:
+        k = (low + high) / 2
+        if at_(curve[0], curve[2], k) < t: low = k else: high = k end
+    end
+    return at_(curve[1], curve[3], (low + high) / 2)
+end
+
 to between(a, b, part): return a + (b - a) * part end
 
 # Two forms with the same number of points, and what lies between them.
@@ -76,6 +88,8 @@ end
 
 example at(5, 0, 10, "even") is 0.5
 example at(20, 0, 10, "bounce") is 1
+example math.round(1000 * eased([0, 0, 1, 1], 0.3)) is 300
+example math.round(1000 * eased([0.25, 0.1, 0.25, 1], 0.5)) is 802
 example color("#000000", "#ff8000", 0.5) is "#804000"
 
 test "a spring arrives, and stays":

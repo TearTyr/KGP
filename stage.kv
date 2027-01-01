@@ -1,0 +1,725 @@
+# Brings a frame (ui.kv) to life: pages that come and go, what glides to a new place, lists
+# that a finger moves, and what is pressed. It knows the time only from what it is told, so
+# each moment can be drawn and tested without a phone.
+#
+#   s = stage.Stage()
+#   s.size(400, 800, ui.SCREEN.lean)
+#   s.take(frame, time)                 a new frame; `frame.motions` says how things move
+#   events = s.touch(what, x, y, time)  0 down, 1 up, 2 moves, 3 taken away; what the app hears:
+#                                         {do: "press", id}
+#                                         {do: "slide", id, part, first}
+#                                         {do: "input", id, kind, value, box}
+#                                         {do: "sheet", key, what, x, y}: a finger on a hole
+#   s.picture(time, work)               for paint.paint and gpu.shapes; `work`: how long the last
+#                                         picture took, so that no movement loses its beginning
+#   s.moving                            true: another picture is needed soon
+#
+# Or a whole app, for surface.run: stage.app(answer). See there and in examples/pages.
+#
+# A motion, by its name: {ms, curve} and from where something comes: `x` and `y` in points,
+# `wide` as a part of its own width, `opacity`, `grow: true` out of what was pressed, `cut`: a
+# leaning edge that opens from the right (1) or from the left (-1), with `blades` before it:
+# [color, how many thousandths of a second ahead]. `under` keeps the old frame below it.
+# "glide" is how something finds a new place, and "draw" how a line grows.
+use math
+use "./motion.kv"
+use "./ui.kv"
+
+const FREE = 1000000
+const BEFORE = -2           # for `stand`: the frame before, which lies still
+const SLIP = 9              # a finger that moved less has pressed
+const ASIDE = 0.9           # how much of what steps aside is gone
+const ASIDE_MS = 160
+const BACK_MS = 450         # so long after the finger has gone it comes back
+
+model Stage:
+    wide = 400
+    high = 800
+    lean = 0.4663
+    calm = false            # the user wants no movement: everything is there at once
+    frame = none
+    motions = {}
+    moving = false
+    moves = []              # {key, motion, from, until, ...}
+    fresh = []              # those that no picture has shown yet
+    shown = []              # those that the last picture has shown for the first time
+    old = none              # the frame before, while it is still seen
+    scrolls = {}            # how far each group is scrolled, by its key
+    parts = {}              # how much of each line is there, by its key
+    touched = none          # the id of what a finger is on
+    last_touch = none       # where the last press was, for what grows out of it
+    finger = none
+    fling = none
+    sheet = none            # the hole that a finger is on
+    away = 0                # how far those that step aside have gone
+    back_at = -FREE
+    stepped = 0
+
+    to size(wide, high, lean):
+        self.wide = wide
+        self.high = high
+        self.lean = lean
+    end
+
+    # --- a new frame ---
+
+    to take(next, time):
+        if next.has("motions"): self.motions = next.motions end
+        before = self.frame
+        was_there = {}
+        if before is not none:
+            for each g in before.groups: was_there[g.key] = g end
+        end
+        self.old = none
+        stays = {}
+        for each g in next.groups:
+            stays[g.key] = true
+            was = was_there.get(g.key)
+            if g.has("glide") and was is not none:
+                by = [was.box[0] - g.box[0], was.box[1] - g.box[1]]
+                if by is not [0, 0]: self.start(g.key, "glide", time, {by: by}) end
+            end
+            if g.has("enter") and was is none:
+                how = self.motions[g.enter[0]]
+                # A page comes in over the one before it.
+                if before is not none and (how.has("cut") or how.has("under")): self.old = {over: false, frame: before, items: self.lines(before)} end
+                more = {}
+                if how.has("grow"): more.box = self.last_touch end
+                self.start(g.key, g.enter[0], time + g.enter[1], more)
+            end
+            if g.has("scroll"): self.scrolls[g.key] = math.min(self.scrolls.get(g.key, 0), g.most) end
+        end
+        if before is not none:
+            for each i from 0 to length of before.groups - 1:
+                g = before.groups[i]
+                # What goes lies over the new frame until it is gone.
+                if g.has("leave") and not stays.has(g.key) and self.old is none and not self.calm:
+                    self.old = {over: true, frame: before, items: self.lines(before).slice(g.first, g.last), key: "leaves " + g.key, group: i}
+                    self.start(self.old.key, g.leave, time)
+                end
+            end
+        end
+        if self.calm: self.old = none end
+        self.take_lines(next, time)
+        self.moves = self.moves.filter(when(m): return m.has("line") or stays.has(m.key) or m.key.starts_with("leaves ") end)
+        self.frame = next
+        self.moving = true
+    end
+
+    to start(key, motion, from, more = {}):
+        self.moves = self.moves.filter(when(m): return m.key is not key end)
+        if self.calm: return none end
+        move = {key: key, motion: motion, from: from, until: from + self.motions[motion].ms}
+        for each name in more: move[name] = more[name] end
+        self.moves.add(move)
+        self.fresh.add(move)
+    end
+
+    # Lines that grow, or go from one part to another.
+    to take_lines(next, time):
+        there = {}
+        for each item in next.items:
+            if item.has("part") and not there.has(item.key):
+                there[item.key] = true
+                from = self.parts.get(item.key, 0)
+                goes = self.moves.filter(when(m): return m.get("line") is item.key and m.to is item.part end) is not empty
+                if from is not item.part and not goes:
+                    self.start("line " + item.key, "draw", time, {line: item.key, start: from, to: item.part})
+                    if self.calm: from = item.part end
+                end
+                self.parts[item.key] = from
+            end
+        end
+        for each key in self.parts.keys():
+            if not there.has(key): self.parts.remove(key) end
+        end
+        self.moves = self.moves.filter(when(m): return not m.has("line") or there.has(m.line) end)
+    end
+
+    # The items of a frame, with as much of each line as there is now.
+    to lines(frame):
+        if self.parts.keys() is empty: return frame.items end
+        out = []
+        for each item in frame.items:
+            if item.has("part"):
+                new = {}
+                for each name in item: new[name] = item[name] end
+                new.part = self.parts.get(item.key, item.part)
+                out.add(new)
+            else:
+                out.add(item)
+            end
+        end
+        return out
+    end
+
+    # --- one moment ---
+
+    to how_far(m, time):
+        if time is at least m.until: return 1 end
+        if time is at most m.from: return 0 end
+        return motion.eased(self.motions[m.motion].curve, (time - m.from) / (m.until - m.from))
+    end
+
+    # Where each group is: moved by x and y, its scale, how much of it is there, and what is
+    # seen of it: a box and two leaning edges. `leaving` is the group of the frame before that goes.
+    to stand(frame, time, leaving = -1):
+        places = []
+        moves = {}
+        for each m in self.moves: moves[m.key] = m end
+        for each i from 0 to length of frame.groups - 1:
+            g = frame.groups[i]
+            p = {x: 0, y: 0, s: 1, o: 1, box: [-FREE, -FREE, FREE, FREE], edge: [-FREE, FREE]}
+            if g.up is at least 0:
+                up = places[g.up]
+                p = {x: up.x, y: up.y, s: up.s, o: up.o, box: up.box.slice(0), edge: up.edge.slice(0)}
+            end
+            m = none
+            if leaving is -1: m = moves.get(g.key) end
+            if i is leaving: m = moves.get("leaves " + g.key) end
+            slip = 0
+            if m is not none or i is leaving: slip = self.move_group(g, p, m, time, i is leaving) end
+            if g.has("aside"): p.o *= 1 - ASIDE * self.away end
+            if g.has("mask"):
+                at = p.x + p.y * self.lean + slip
+                p.edge[0] = math.max(p.edge[0], g.mask[0] * p.s + at)
+                p.edge[1] = math.min(p.edge[1], g.mask[1] * p.s + at)
+            end
+            if g.has("mask") or g.has("scroll"):
+                p.box[1] = math.max(p.box[1], g.box[1] * p.s + p.y)
+                p.box[3] = math.min(p.box[3], (g.box[1] + g.box[3]) * p.s + p.y)
+            end
+            if g.has("scroll"):
+                p.box[0] = math.max(p.box[0], g.box[0] * p.s + p.x)
+                p.box[2] = math.min(p.box[2], (g.box[0] + g.box[2]) * p.s + p.x)
+                p[g.scroll] -= self.scrolls.get(g.key, 0) * p.s
+            end
+            places.add(p)
+        end
+        return places
+    end
+
+    # Changes the place `p` of a group that moves. Gives how far the opening of a mask has slipped.
+    to move_group(g, p, m, time, leaves):
+        left = 1
+        how = {}
+        if m is not none:
+            how = self.motions[m.motion]
+            left = self.how_far(m, time)
+            if not leaves: left = 1 - left end
+            if m.has("by"):
+                p.x += m.by[0] * left * p.s
+                p.y += m.by[1] * left * p.s
+                return 0
+            end
+        end
+        slip = 0
+        box = g.get("box", [0, 0, 0, 0])
+        by = (how.get("x", 0) + how.get("wide", 0) * box[2]) * left * p.s
+        if g.has("mask"): slip = by else: p.x += by end
+        p.y += how.get("y", 0) * left * p.s
+        if how.has("opacity"): p.o *= 1 - (1 - how.opacity) * left end
+        if how.has("grow") and m.get("box") is not none and left > 0 and box[3] > 0:
+            s = 1 + (m.box[3] / box[3] - 1) * left
+            cx = box[0] + box[2] / 2
+            cy = box[1] + box[3] / 2
+            p.x += (cx + (m.box[0] + m.box[2] / 2 - cx) * left - cx * s) * p.s
+            p.y += (cy + (m.box[1] + m.box[3] / 2 - cy) * left - cy * s) * p.s
+            p.s *= s
+        end
+        if how.has("cut") and left > 0:
+            far = self.wide + self.high * self.lean
+            # What leaves keeps what is right of the edge, until that has gone.
+            if how.cut > 0 or leaves:
+                p.edge[0] = math.max(p.edge[0], far * left)
+            else:
+                p.edge[1] = math.min(p.edge[1], far * (1 - left))
+            end
+        end
+        return slip
+    end
+
+    to picture(time, work = 0):
+        # To draw new letters takes a moment. What began then begins after it.
+        for each m in self.shown:
+            m.from += work
+            m.until += work
+        end
+        self.shown = self.fresh
+        self.fresh = []
+        for each m in self.moves:
+            if m.has("line"): self.parts[m.line] = m.start + (m.to - m.start) * self.how_far(m, time) end
+        end
+        self.moves = self.moves.filter(when(m): return time < m.until end)
+        self.glide(time)
+        stepping = self.step_aside(time)
+        old = self.old
+        if old is not none:
+            needed = self.moves.filter(when(m): return m.key is old.get("key") or self.motions[m.motion].has("cut") or self.motions[m.motion].has("under") end)
+            if needed is empty: old = none end
+            self.old = old
+        end
+        self.moving = self.moves is not empty or self.fling is not none or stepping
+        layers = []
+        if old is not none and not old.over: layers.add({items: old.items, places: self.stand(old.frame, time, BEFORE), touched: none}) end
+        on = none
+        for each i from 0 to length of self.frame.taps - 1:
+            if self.frame.taps[i].id is self.touched: on = i end
+        end
+        layers.add({items: self.lines(self.frame), places: self.stand(self.frame, time), touched: on})
+        if old is not none and old.over: layers.add({items: old.items, places: self.stand(old.frame, time, old.group), touched: none}) end
+        running = self.blades(time)
+        if running is not empty:
+            layers.add({items: running, places: [{x: 0, y: 0, s: 1, o: 1, box: [-FREE, -FREE, FREE, FREE], edge: [-FREE, FREE]}], touched: none})
+        end
+        return {layers: layers}
+    end
+
+    # Something may leave, and be gone with its page before it has finished.
+    to seen(key):
+        if self.old is not none and self.old.get("key") is key: return true end
+        for each g in self.frame.groups:
+            if g.key is key: return true end
+        end
+        return false
+    end
+
+    # A page does not come alone: leaning blades run before it, and are gone.
+    to blades(time):
+        m = none
+        for each one in self.moves:
+            if m is none and self.motions[one.motion].has("blades") and self.seen(one.key): m = one end
+        end
+        if m is none: return [] end
+        how = self.motions[m.motion]
+        far = self.wide + self.high * self.lean
+        by = self.high * self.lean
+        edge = when(ahead):
+            part = motion.eased(how.curve, math.clamp((time - m.from + ahead) / (m.until - m.from), 0, 1))
+            if how.cut > 0: return far * (1 - part) end
+            return far * part
+        end
+        out = []
+        last_ = edge(0)
+        for each blade in how.blades:
+            to_ = edge(blade[1])
+            a = math.min(last_, to_)
+            b = math.max(last_, to_)
+            if b - a > 0.5: out.add({k: "box", g: 0, box: [a - by, 0, b - a + by, self.high], cut: [by, by], round: 0, fill: blade[0]}) end
+            last_ = to_
+        end
+        return out
+    end
+
+    # While a finger is on a hole, which the app fills itself, what stands over it goes aside,
+    # so that nothing is in the way of a line. True while that changes.
+    to step_aside(time):
+        by = math.min(50, math.max(0, time - self.stepped)) / ASIDE_MS
+        self.stepped = time
+        if self.frame.groups.filter(when(g): return g.has("aside") end) is empty:
+            self.away = 0
+            return false
+        end
+        goal = 0
+        if self.sheet is not none or time < self.back_at: goal = 1 end
+        if self.calm:
+            self.away = goal
+        else if goal > self.away:
+            self.away = math.min(goal, self.away + by)
+        else:
+            self.away = math.max(goal, self.away - by)
+        end
+        return self.away is not goal or self.sheet is none and goal is 1
+    end
+
+    # --- fingers ---
+
+    # What can be pressed at a point: {tap, part, box}, or none.
+    to find(x, y, time):
+        places = self.stand(self.frame, time)
+        i = length of self.frame.taps - 1
+        while i is at least 0:
+            tap = self.frame.taps[i]
+            p = places[tap.g]
+            b = tap.box
+            i -= 1
+            if p.o < 0.5 or x < p.box[0] or y < p.box[1] or x > p.box[2] or y > p.box[3]: continue end
+            px = (x - p.x) / p.s
+            py = (y - p.y) / p.s
+            if not inside(b, px, py): continue end
+            if tap.has("cut"):
+                down = (py - b[1]) / b[3]
+                if px < b[0] + tap.cut[0] * (1 - down) or px > b[0] + b[2] - tap.cut[1] * down: continue end
+            end
+            return {tap: tap, part: (px - b[0]) / b[2], box: [b[0] * p.s + p.x, b[1] * p.s + p.y, b[2] * p.s, b[3] * p.s]}
+        end
+        return none
+    end
+
+    # The keys of the groups under a point that can scroll this way, the innermost first.
+    to scrollers(x, y, way, time):
+        places = self.stand(self.frame, time)
+        out = []
+        i = length of places - 1
+        while i is at least 0:
+            g = self.frame.groups[i]
+            b = places[i].box
+            if g.get("scroll") is way and g.most > 0 and x >= b[0] and y >= b[1] and x <= b[2] and y <= b[3]: out.add(g.key) end
+            i -= 1
+        end
+        return out
+    end
+
+    # True when it could move.
+    to scroll(key, by):
+        for each g in self.frame.groups:
+            if g.key is key and g.has("scroll"):
+                from = self.scrolls.get(key, 0)
+                self.scrolls[key] = math.clamp(from + by, 0, g.most)
+                return self.scrolls[key] is not from
+            end
+        end
+        return false
+    end
+
+    to touch(what, x, y, time):
+        if self.frame is none: return [] end
+        self.moving = true
+        if what is 0: return self.down(x, y, time) end
+        if self.sheet is not none:
+            key = self.sheet
+            if what is not 2:
+                self.sheet = none
+                self.back_at = time + BACK_MS
+                self.stepped = time
+            end
+            return [{do: "sheet", key: key, what: what, x: x, y: y}]
+        end
+        if self.finger is none: return [] end
+        if what is 2: return self.slide(x, y, time) end
+        if what is 1: return self.up(x, y, time) end
+        self.finger = none
+        self.touched = none
+        return []
+    end
+
+    to down(x, y, time):
+        found = self.find(x, y, time)
+        self.fling = none
+        if found is none:
+            for each h in self.frame.holes:
+                if inside(h.box, x, y):
+                    self.sheet = h.key
+                    self.stepped = time
+                    return [{do: "sheet", key: h.key, what: 0, x: x, y: y}]
+                end
+            end
+        end
+        self.finger = {x: x, y: y, found: found, moved: false, way: "", groups: [], trail: [[time, x, y]]}
+        if found is none: return [] end
+        if found.tap.has("slide"): return [{do: "slide", id: found.tap.id, part: slid(found, x, y), first: true}] end
+        if not found.tap.has("off"): self.touched = found.tap.id end
+        return []
+    end
+
+    to slide(x, y, time):
+        f = self.finger
+        if f.found is not none and f.found.tap.has("slide"): return [{do: "slide", id: f.found.tap.id, part: slid(f.found, x, y), first: false}] end
+        if not f.moved:
+            dx = x - f.x
+            dy = y - f.y
+            if dx * dx + dy * dy < SLIP * SLIP: return [] end
+            f.moved = true
+            self.touched = none
+            f.way = "y"
+            if math.abs(dx) > math.abs(dy): f.way = "x" end
+            f.groups = self.scrollers(f.x, f.y, f.way, time)
+            # A thumb goes in an arc and may begin to the side. Where nothing goes that way, it
+            # means the other.
+            if f.groups is empty:
+                f.way = {x: "y", y: "x"}[f.way]
+                f.groups = self.scrollers(f.x, f.y, f.way, time)
+            end
+        end
+        before = last of f.trail
+        f.trail.add([time, x, y])
+        # Only the last tenth of a second counts in the end.
+        while length of f.trail > 2 and time - f.trail[1][0] > 100: f.trail.remove(0) end
+        if f.groups is not empty:
+            by = before[2] - y
+            if f.way is "x": by = before[1] - x end
+            self.scroll(f.groups[0], by)
+        end
+        return []
+    end
+
+    to up(x, y, time):
+        f = self.finger
+        self.finger = none
+        found = f.found
+        if found is not none and found.tap.has("slide"): return [] end
+        if f.moved:
+            # It goes on as fast as the finger was in the last tenth of a second.
+            at = 2
+            if f.way is "x": at = 1 end
+            late = last of f.trail
+            early = none
+            for each t in f.trail:
+                if early is none and time - t[0] < 100: early = t end
+            end
+            speed = 0
+            if early is not none and late[0] > early[0]: speed = (early[at] - late[at]) / (late[0] - early[0]) end
+            if f.groups is not empty and math.abs(speed) > 0.1: self.fling = {key: f.groups[0], speed: speed, at: time} end
+            return []
+        end
+        self.touched = none
+        now = self.find(x, y, time)
+        if found is none or now is none or now.tap.id is not found.tap.id or found.tap.has("off"): return [] end
+        return self.press(now)
+    end
+
+    to press(found):
+        self.last_touch = found.box
+        tap = found.tap
+        if tap.has("input"): return [{do: "input", id: tap.id, kind: tap.input[0], value: tap.input[1], box: found.box}] end
+        return [{do: "press", id: tap.id}]
+    end
+
+    to glide(time):
+        f = self.fling
+        if f is none: return none end
+        ms = math.min(50, time - f.at)
+        f.at = time
+        if not self.scroll(f.key, f.speed * ms) and ms > 0: self.fling = none end
+        f.speed *= math.exp(-ms / 325)
+        if math.abs(f.speed) < 0.02: self.fling = none end
+    end
+end
+
+# An app of pages, for surface.run. It answers each event with a frame:
+#
+#   answer({do: "start", dark}, time)   the first one; also when the size or the light changes
+#   answer(event, time)                 what `touch` above tells
+#   answer({do: "back"}, time)          the user wants to go back; none leaves the app
+#
+# The frame is that of ui.frame, with `ground`, a color, and `motions`.
+# shortcut: there is no keyboard (K10) and no clock that wakes it up, until the surface has them
+to app(answer):
+    s = Stage()
+    now = {time: 0}
+    return {
+        size: when(page, dark, time):
+            now.time = time
+            s.size(page.wide / page.sharp, page.high / page.sharp, page.lean)
+            ui.SCREEN.wide = s.wide
+            ui.SCREEN.high = s.high
+            # What began on a sheet of another size does not go on.
+            s.touch(3, 0, 0, time)
+            s.moves = []
+            s.take(answer({do: "start", dark: dark}, time), time)
+        end,
+        touch: when(what, x, y, time):
+            now.time = time
+            for each e in s.touch(what, x, y, time): s.take(answer(e, time), time) end
+        end,
+        draw: when(time, work):
+            now.time = time
+            p = s.picture(time, work)
+            return {frame: p, ground: s.frame.ground, moving: s.moving}
+        end,
+        back: when():
+            f = answer({do: "back"}, now.time)
+            if f is not none: s.take(f, now.time) end
+            return f is none
+        end
+    }
+end
+
+to inside(b, x, y): return x >= b[0] and y >= b[1] and x <= b[0] + b[2] and y <= b[1] + b[3] end
+
+# How far along a slider a finger is, from the left; for a plane also from above, and there it
+# may be outside.
+to slid(found, x, y):
+    b = found.box
+    far = (x - b[0]) / b[2]
+    if found.tap.slide is "xy": return [far, (y - b[1]) / b[3]] end
+    return math.clamp(far, 0, 1)
+end
+
+# --- tests ---
+
+const MOVES = {
+    cut: {cut: 1, ms: 400, curve: [0, 0, 1, 1], blades: [["#ff0000", 50]]},
+    fade: {opacity: 0, under: true, ms: 200, curve: [0, 0, 1, 1]},
+    rise: {opacity: 0, y: 20, ms: 100, curve: [0, 0, 1, 1]},
+    grow: {grow: true, ms: 100, curve: [0, 0, 1, 1]},
+    glide: {ms: 100, curve: [0, 0, 1, 1]},
+    draw: {ms: 100, curve: [0, 0, 1, 1]}
+}
+
+to staged(node, time = 0, s = none):
+    ui.SCREEN.wide = 100
+    ui.SCREEN.high = 200
+    if s is none:
+        s = Stage()
+        s.size(100, 200, 0.5)
+    end
+    f = ui.frame(node)
+    f.motions = MOVES
+    s.take(f, time)
+    return s
+end
+
+to block(key): return ui.div().absolute(10, 10).width(20).height(20).bg("#00ff00").key(key) end
+to place_of(s, key, time):
+    places = s.stand(s.frame, time)
+    for each i from 0 to length of places - 1:
+        if s.frame.groups[i].key is key: return places[i] end
+    end
+end
+to whole(list): return list.map(when(n): return math.round(n * 100) / 100 end) end
+
+test "something rises, waits for its turn, and then nothing runs":
+    s = staged(ui.div().children([block("a").enter("rise", 50)]), 1000)
+    for each want in [[1000, 20, 0], [1050, 20, 0], [1100, 10, 0.5], [1150, 0, 1]]:
+        p = place_of(s, "a", want[0])
+        assert whole([want[0], p.y, p.o]) is want, "{want}: {p.y} {p.o}"
+    end
+    s.picture(1149)
+    assert s.moving
+    s.picture(1150)
+    assert not s.moving and s.moves is empty
+    # The same frame again moves nothing.
+    staged(ui.div().children([block("a").enter("rise", 50)]), 2000, s)
+    s.picture(2000)
+    assert not s.moving
+end
+
+test "a slow first picture takes nothing away from a movement":
+    s = staged(ui.div().children([block("a").enter("rise", 0)]), 1000)
+    s.picture(1000)
+    # That one took 80 of the 100 that the movement has.
+    s.picture(1080, 80)
+    assert whole([place_of(s, "a", 1080).y]) is [20]
+    s.picture(1130, 2)
+    assert whole([place_of(s, "a", 1130).y]) is [10]
+    s.picture(1180, 2)
+    assert not s.moving
+end
+
+test "a page opens over the old one, with a blade before it":
+    s = staged(ui.div().children([block("a")]))
+    staged(ui.div().children([ui.div().cover().bg("#0000ff").key("b").enter("cut")]), 1000, s)
+    p = s.picture(1200)
+    assert length of p.layers is 3
+    # Half of the way: 100 wide and 200 high, with 0.5 to the side for each point down, are 200.
+    assert whole([place_of(s, "b", 1200).edge[0]]) is [100]
+    assert whole(p.layers[2].items[0].box) is [-25, 0, 125, 200]
+    assert length of s.picture(1400).layers is 1
+    assert not s.moving
+end
+
+test "what goes lies over the new frame until it is gone":
+    s = staged(ui.div().children([block("a").leave("fade")]))
+    staged(ui.div().children([block("b")]), 1000, s)
+    p = s.picture(1050)
+    assert whole([length of p.layers, length of p.layers[1].items, p.layers[1].places[1].o]) is [2, 1, 0.75]
+    assert length of s.picture(1200).layers is 1
+end
+
+test "a page that left, and was replaced before it had gone, sends no blades":
+    s = staged(ui.div().children([ui.div().cover().key("a").leave("cut")]))
+    staged(ui.div().children([block("b")]), 1000, s)
+    assert length of s.blades(1100) is 1
+    staged(ui.div().children([block("c")]), 1100, s)
+    assert s.blades(1100) is empty
+end
+
+test "something glides to its new place, and grows out of what was pressed":
+    s = staged(ui.div().children([block("a").glide()]))
+    staged(ui.div().children([ui.div().absolute(50, 110).width(20).height(20).key("a").glide()]), 1000, s)
+    p = place_of(s, "a", 1025)
+    assert whole([p.x, p.y]) is [-30, -75]
+    s.last_touch = [0, 0, 10, 10]
+    staged(ui.div().children([ui.div().absolute(50, 100).width(40).height(40).key("big").enter("grow")]), 2000, s)
+    p = place_of(s, "big", 2000)
+    assert whole([50 * p.s + p.x, 100 * p.s + p.y, 40 * p.s]) is [0, 0, 10]
+end
+
+test "a line grows, and goes on from where it is":
+    line = when(part): return ui.div().children([ui.strokes([[0, 0, 10, 10]], 10, 10).width(10).height(10).key("l").set("part", part).set("span", [0, 1])]) end
+    s = staged(line(1))
+    s.picture(50)
+    assert whole([s.parts.l]) is [0.5]
+    staged(line(0), 50, s)
+    s.picture(100)
+    assert whole([s.parts.l]) is [0.25]
+    s.picture(150)
+    assert s.parts.l is 0 and not s.moving
+end
+
+to nothing(): return none end
+to list_page():
+    rows = []
+    for each i from 1 to 10: rows.add(ui.div().height(50).label("row {i}").on_press(nothing)) end
+    return ui.div().children([ui.div().grow().scroll("y").key("list").children(rows), ui.div().height(40).label("bar").on_press(nothing)])
+end
+
+test "a finger presses, or moves the list and never both":
+    s = staged(list_page())
+    assert s.touch(0, 50, 70, 0) is [] and s.touched is "row 2"
+    assert s.touch(1, 52, 72, 80) is [{do: "press", id: "row 2"}] and s.touched is none
+    s.touch(0, 50, 100, 1000)
+    s.touch(2, 50, 95, 1010)
+    assert s.touched is "row 3" and s.scrolls.list is 0
+    s.touch(2, 50, 60, 1020)
+    assert s.touched is none and s.scrolls.list is 40
+    # It goes on, slower and slower, and stops at the end of the list.
+    assert s.touch(1, 50, 60, 1021) is []
+    at = 1021
+    while s.moving and at < 9000:
+        at += 16
+        s.picture(at)
+    end
+    assert s.scrolls.list is 340 and at < 2000, "{s.scrolls.list} {at}"
+    # What is pressed now is what is seen there. The bar below covers the list.
+    s.touch(0, 50, 10, 9000)
+    assert s.touch(1, 50, 10, 9050) is [{do: "press", id: "row 8"}]
+    s.touch(0, 50, 190, 9100)
+    assert s.touch(1, 50, 190, 9150) is [{do: "press", id: "bar"}]
+end
+
+test "a finger that is taken away, or ends on something else, presses nothing":
+    s = staged(list_page())
+    s.touch(0, 50, 48, 0)
+    assert s.touch(3, 50, 48, 10) is [] and s.touch(1, 50, 48, 20) is []
+    s.touch(0, 50, 48, 100)
+    assert s.touch(1, 50, 52, 150) is []
+end
+
+test "a slider, a plane, a field and the sheet of a studio":
+    s = staged(ui.div().children([
+        ui.div().absolute(10, 10).width(50).height(20).key("size").on_slide(0, nothing),
+        ui.hole("desk").absolute(0, 100, 0, 0),
+        ui.div().absolute(0, 150).width(100).height(20).key("tools").aside().bg("#ffffff")
+    ]))
+    assert s.touch(0, 35, 20, 0) is [{do: "slide", id: "size", part: 0.5, first: true}]
+    assert s.touch(2, 200, 90, 10) is [{do: "slide", id: "size", part: 1, first: false}]
+    assert s.touch(1, 200, 90, 20) is []
+    assert s.touch(0, 50, 120, 1000) is [{do: "sheet", key: "desk", what: 0, x: 50, y: 120}]
+    s.picture(1000)
+    for each i from 1 to 5: s.picture(1000 + i * 40) end
+    assert whole([place_of(s, "tools", 1200).o]) is [0.1]
+    assert s.touch(1, 60, 130, 1300) is [{do: "sheet", key: "desk", what: 1, x: 60, y: 130}]
+    for each i from 1 to 20: s.picture(1300 + i * 40) end
+    assert s.away is 0 and not s.moving
+end
+
+test "who wants no movement gets none":
+    s = Stage()
+    s.size(100, 200, 0.5)
+    s.calm = true
+    staged(ui.div().children([block("a").leave("fade")]), 0, s)
+    staged(ui.div().children([ui.div().cover().key("b").enter("cut")]), 10, s)
+    assert length of s.picture(10).layers is 1 and not s.moving
+end

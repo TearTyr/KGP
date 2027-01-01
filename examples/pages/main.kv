@@ -1,0 +1,89 @@
+# An app of pages: a list that a finger moves, and a page for each of its rows. What moves and
+# what is pressed is the work of stage.kv; here stands only what there is to see.
+#   apk build examples/pages --key KEY --kravo kravo -o pages.apk
+use "../../ui.kv"
+use "../../stage.kv"
+use "../../surface.kv"
+
+const GROUND = "#160d11"
+const INK = "#f5e9ec"
+const QUIET = "#b89aa4"
+const NOW = "#f0586c"
+const LINE = "#3a232d"
+# The first eight pages have another color than the rest.
+const PAGES = ["#27161e", "#7a4356"]
+const ROWS = 40
+const SNAP = [0.3, 0, 0, 1]
+const SETTLE = [0.16, 1, 0.3, 1]
+const BLADES = [[NOW, 70], ["#7a4356", 110]]
+const MOTIONS = {
+    cut: {cut: 1, ms: 420, curve: SNAP, blades: BLADES},
+    cut_back: {cut: -1, ms: 420, curve: SNAP, blades: BLADES},
+    rise: {opacity: 0, y: 18, ms: 520, curve: SETTLE},
+    slide: {wide: 0.7, ms: 520, curve: SETTLE}
+}
+
+model App:
+    row = 0                 # whose page is open; 0 is the list
+    way = "cut"             # how the list comes
+    actions = {}            # what the presses of the last frame do
+
+    to open(n): return when(): self.row = n end end
+end
+
+to bar(words, motion, wait):
+    return ui.div().pad(28).bg(NOW).cut(false, true).width(260).enter(motion, wait).children([ui.text(words).font("name").size(30).color(GROUND)])
+end
+
+to home(app):
+    rows = []
+    for each n from 1 to ROWS:
+        rows.add(ui.div().row().gap(16).items("middle").height(64).pads(0, 28).line_above(LINE).key("row {n}").label("Row {n}").on_press(app.open(n)).children([
+            ui.text("{n}").font("loud").size(22).color(NOW).width(40),
+            ui.text("A row that leads to a page").size(17).color(INK)
+        ]))
+    end
+    return ui.div().cover().bg(GROUND).key("home").enter(app.way, 0).children([bar("PAGES", "slide", 120), ui.div().grow().scroll("y").key("rows").children(rows)])
+end
+
+to page(app):
+    n = app.row
+    color = PAGES[ui.pick(n > 8, 1, 0)]
+    return ui.div().cover().bg(color).key("page {n}").enter("cut", 0).children([
+        bar("{n}", "slide", 160),
+        ui.div().pad(28).gap(14).key("words {n}").enter("rise", 260).children([
+            ui.text("This is page {n}.").font("title").size(26).color(INK),
+            ui.text("It came over the list with two blades before it. Android's way back leads to where the list was.").size(17).color(QUIET)
+        ])
+    ])
+end
+
+to frame(app):
+    if app.row is 0: shown = home(app) else: shown = page(app) end
+    f = ui.frame(ui.div().children([shown]))
+    f.ground = GROUND
+    f.motions = MOTIONS
+    return f
+end
+
+to answer(app, event):
+    if event.do is "back":
+        if app.row is 0: return none end
+        app.row = 0
+        app.way = "cut_back"
+    end
+    if event.do is "press":
+        pressed = app.actions[event.id]
+        pressed.press()
+    end
+    f = frame(app)
+    app.actions = f.actions
+    return f
+end
+
+to start():
+    app = App()
+    surface.run(stage.app(when(event, time): return answer(app, event) end))
+end
+
+start()

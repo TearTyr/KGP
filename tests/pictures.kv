@@ -8,6 +8,8 @@ use "../ui.kv"
 use "../paint.kv"
 use "../png.kv"
 use "../letters.kv"
+use "../gpu.kv"
+use "../stage.kv"
 
 const WIDE = 320
 const HIGH = 240
@@ -56,13 +58,62 @@ to shapes():
     return png.packed(paint.paint(frame, paint.sheet(WIDE, HIGH, 2, "#160d11", ui.SCREEN.lean), letters.shelf()), WIDE * 2)
 end
 
+# A page that comes over another one, at 0, 25, 50, 75 and 100% of its time, and a list that a
+# finger has moved: six pictures in a row.
+const SMALL = [110, 160]
+to moments():
+    ui.SCREEN.wide = SMALL[0]
+    ui.SCREEN.high = SMALL[1]
+    motions = {
+        cut: {cut: 1, ms: 400, curve: [0.3, 0, 0, 1], blades: [["#f0586c", 70], ["#7a4356", 110]]},
+        slide: {wide: 0.7, ms: 400, curve: [0.16, 1, 0.3, 1]}
+    }
+    s = stage.Stage()
+    s.size(SMALL[0], SMALL[1], ui.SCREEN.lean)
+    bring = when(node, time):
+        f = ui.frame(ui.div().children([node]))
+        f.motions = motions
+        s.take(f, time)
+    end
+    sheet = paint.sheet(SMALL[0], SMALL[1], 1, "#160d11", ui.SCREEN.lean)
+    shelf = letters.shelf()
+    taken = []
+    take = when(time): taken.add(paint.paint(s.picture(time), sheet, shelf)) end
+    rows = []
+    for each i from 1 to 12: rows.add(ui.div().pad(8).line_above("#7a4356").children([ui.text("Row {i}").size(15).color("#f5e9ec")])) end
+    list = ui.div().cover().bg("#160d11").scroll("y").key("list").children(rows)
+    bring(list, 0)
+    bring(ui.div().cover().bg("#27161e").key("page").enter("cut").children([ui.div().pad(8).bg("#f0586c").cut(false, true).enter("slide", 50).children([ui.text("PAGE").font("name").size(18).color("#160d11")])]), 1000)
+    for each i from 0 to 4: take(1000 + i * 100) end
+    bring(list, 2000)
+    s.touch(0, 50, 120, 2000)
+    for each i from 1 to 6: s.touch(2, 50, 120 - i * 12, 2000 + i * 16) end
+    s.touch(1, 50, 48, 2100)
+    for each i from 1 to 10: s.picture(2100 + i * 16) end
+    take(2270)
+    out = []
+    for each y from 0 to SMALL[1] - 1:
+        for each dots in taken:
+            for each x from 0 to SMALL[0] - 1: out.add(dots[y * SMALL[0] + x]) end
+        end
+    end
+    return png.packed(out, SMALL[0] * length of taken)
+end
+
 to here(): return ui.pick(fs.exists("tests"), "tests/", "") end
 
 # Only when asked: `kravo test` runs this part of the file too.
-if sys.args() is ["new"]: fs.write_bytes(here() + "shapes.png", shapes()) end
+if sys.args() is ["new"]:
+    fs.write_bytes(here() + "shapes.png", shapes())
+    fs.write_bytes(here() + "moments.png", moments())
+end
 
 test "every shape looks as it did":
     assert shapes() is fs.read_bytes(here() + "shapes.png")
+end
+
+test "a page that comes and a list that moves look as they did":
+    assert moments() is fs.read_bytes(here() + "moments.png")
 end
 
 test "one color becomes another, to the right and downward":
@@ -81,4 +132,46 @@ test "one color becomes another, to the right and downward":
     # Without a first color it comes out of what is behind it.
     assert [at(35, 5), at(35, 24)] is [[104, 6, 6], [251, 249, 249]]
     assert [at(12, 10), at(0, 4)] is [[100, 0, 0], [100, 0, 0]]
+end
+
+test "a page on its way is drawn where the stage has it, on the processor and on the card":
+    ui.SCREEN.wide = 40
+    ui.SCREEN.high = 30
+    even = [0, 0, 1, 1]
+    s = stage.Stage()
+    s.size(40, 30, 0)
+    bring = when(node, time):
+        f = ui.frame(node)
+        f.motions = {rise: {y: 10, opacity: 0.5, ms: 100, curve: even}, grow: {grow: true, ms: 100, curve: even}, fade: {opacity: 0, ms: 100, curve: even}}
+        s.take(f, time)
+    end
+    page = paint.sheet(40, 30, 1, "#000000", 0)
+    at = when(p, x, y): return math.floor(paint.paint(p, page, letters.shelf())[y * 40 + x] / 65536) end
+    box = when(x, y, key): return ui.div().absolute(x, y).width(10).height(10).bg("#ff0000").key(key) end
+
+    bring(ui.div().children([box(0, 0, "a").leave("fade"), box(20, 10, "b").enter("rise", 0)]), 0)
+    p = s.picture(50)
+    # Half of the way: five points lower, and three quarters of it there.
+    assert [at(p, 5, 5), at(p, 25, 14), at(p, 25, 15), at(p, 25, 24), at(p, 25, 25)] is [255, 0, 191, 191, 0]
+    # The ground, and the two. Four numbers of the box of the second, and how much of it is there.
+    list = gpu.shapes(p, page, letters.shelf())
+    assert length of list is 3 * gpu.NUMBERS
+    n = 2 * gpu.NUMBERS
+    assert list.slice(n, n + 4) is [20, 15, 10, 10].map(when(v): return v * gpu.FINE end) and list[n + 15] % 256 is 191
+
+    # The first one goes, and something comes out of a smaller place.
+    s.last_touch = [0, 20, 5, 5]
+    bring(ui.div().children([box(20, 10, "b"), box(0, 10, "c").enter("grow", 0)]), 1000)
+    p = s.picture(1000)
+    assert [at(p, 5, 5), at(p, 4, 20), at(p, 5, 20), at(p, 4, 19), at(p, 4, 25)] is [255, 255, 0, 0, 0]
+    assert length of gpu.shapes(p, page, letters.shelf()) is 4 * gpu.NUMBERS
+    p = s.picture(1100)
+    assert [at(p, 5, 5), at(p, 9, 19), at(p, 9, 20)] is [0, 255, 0]
+    assert length of gpu.shapes(p, page, letters.shelf()) is 3 * gpu.NUMBERS
+
+    # A finger is on it.
+    press = when(): return none end
+    bring(ui.div().children([box(0, 0, "d").on_press(press)]), 2000)
+    s.touch(0, 5, 5, 2000)
+    assert at(s.picture(2000), 5, 5) is 140
 end

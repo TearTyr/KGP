@@ -529,6 +529,7 @@ Each has a default, so nothing waits. Change any of them.
 | **K4** Android surface | Built in Kravo (`Surface` in `android/host/host.kv`), started with `pages = "none"`. CI presses a button on an emulated phone, and the screen has to turn from dark to light |
 | **K5** proof on the phone | The app is ready and shows its own speed. **Nobody has run it on a real phone yet** |
 | **K8** motion | Begun: `motion.kv` has times with curves, springs, morphs and colors; `effects.kv` the effects below |
+| **K9** pages | Begun: `stage.kv` brings the frames of `ui.kv` to life. It does in Kravo what DrawnDay's `painter.js` does for movement and touch, and `stage.app` makes an app of it. `ui.kv` came over from DrawnDay, which now takes it from here. **Left:** controls of its own, themes, and long lists that work out only what is seen |
 | **K12b** brushes | The reader was tried on 15 brushes of the owner: names, all settings and the pressure curves are read, nothing unknown is left. None of them had a picture as its tip, so that part has only seen a file made for the test. What the second curve of a setting follows (tilt or speed) is not certain |
 
 **Decided while building, and different from sections 3 and 4:**
@@ -544,8 +545,12 @@ Each has a default, so nothing waits. Change any of them.
 
 **A mistake worth knowing:** the first version of `tests/pictures.kv` drew its expected picture anew before it compared, because `kravo test` also runs the top of a file. So it could not fail. Expected pictures are now written only with `-- new`.
 
+**`stage.kv` was compared with `painter.js`** (1 January 2027). DrawnDay's own screens, with a diary of 50 drawings, and a random finger gave 24 walks of 203,000 steps, and 6 walks of 34,000 for somebody who wants no movement. Both were asked after each step: the place, size, strength and edges of every group, how far each list is, what was pressed, each slider, the blades. They agree within a hundredth of a point. Five faults put in on purpose were all found. Two things are different: there is one finger, and the first of several movements that a page began late is not caught up. What a screen reader is told, typing, and pictures are not in it.
+
+**What a picture of a moving list costs** (one Xeon core, 322 shapes): 0.01 ms for the stage, 0.20 ms for the list of shapes and 0.25 ms to write it as text. The list took 0.60 ms until lines of text were kept as they were set out. DrawnDay's own screens cost more: 530 shapes take 0.67 ms, 1 in 20 pictures 1.5 ms, and a page whose letters are all new 30 ms, once.
+
 **Effects** (`effects.kv`) change the whole finished picture, as After Effects does: glow, blur, color split, water, grain, mosaic and color tone are ready, and an app can hand in a program of its own. They run in up to seven steps, and a picture without effects costs nothing extra. An own one is written in the driver's language (GLSL, close to HLSL) until L11. **Left:** effects on one thing instead of the whole screen, masks, and an own picture as input. The painter without a graphics card leaves them out.
 
-**DrawnDay does not use the new drawing yet.** It has the layout and the screens from KGP, but a page in the WebView still draws them. It changes over at K12; its own copy of `ui.kv` goes then.
+**DrawnDay does not use the new drawing yet.** Its layout comes from here, at a fixed commit, but a page in the WebView still draws it. It changes over at K12. For that the surface still lacks pictures, a keyboard, more than one finger, and word of when the app is hidden.
 
-**Next:** the numbers from the phone (K5), then effects on single things (K8) and the outlines. **Needed from the owner:** `KGP.apk` tried on the phone, the two lines it shows at the bottom, and how it feels.
+**Next:** the surface learns pictures, all fingers and the pen, and to keep its shaders when the size changes. Then effects on single things (K8) and the outlines. **Needed from the owner:** `KGP.apk` tried on the phone, the two lines it shows at the bottom, and how it feels.

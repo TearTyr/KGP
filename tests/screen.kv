@@ -2,6 +2,7 @@
 # and two more numbers of four bytes, and then four bytes for each dot.
 #   kravo run --allow-fs tests/screen.kv -- FILE DENSITY
 # Prints the color of the ground, of the edge at the top, and where the buttons of examples/first stand.
+# For examples/intro: where its name begins, which is the first white line that is long and upright.
 use sys
 use sys.fs
 use math
@@ -24,9 +25,24 @@ rows = []
 for each y from 0 to high - 1:
     if near(dot(b, x, y), [240, 88, 108]): rows.add(y) end
 end
+print "size {wide} {high}"
 print "ground {dot(b, 8, math.floor(high * 0.9)).join(" ")}"
 print "top {dot(b, 8, 3).join(" ")}"
 if length of rows > 20:
     middle = math.round((rows[0] + rows[-1]) / 2)
     print "button {math.round(wide / 2)} {middle} {math.round(wide / 2)} {math.round(middle + 76 * sharp)}"
 end
+
+to first_line(b, wide, high, sharp):
+    for each x from math.floor(24 * sharp) to math.floor(wide / 3):
+        white = 0
+        for each k from 0 to math.floor(high / 6) - 1:
+            if near(dot(b, x, k * 6), [253, 253, 253]): white += 6 end
+        end
+        if white > 60 * sharp: return x end
+    end
+    return -1
+end
+
+x = first_line(b, wide, high, sharp)
+if x >= 0: print "name {math.round(x / sharp)}" end

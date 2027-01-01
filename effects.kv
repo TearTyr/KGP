@@ -33,6 +33,7 @@ const HEAD = "#version 300 es
 precision highp float;
 uniform sampler2D u_scene, u_last;
 uniform ivec4 u_a, u_b;
+uniform ivec2 u_size;
 in vec2 v_at;
 out vec4 v_color;
 float n_[8];
@@ -171,7 +172,7 @@ to tone(color, contrast, light): return own(TONE, [color, contrast, light]) end
 
 # The whole program for the driver.
 to program(source, page):
-    return HEAD + "const vec2 points = vec2({num_(page.wide / page.sharp)}, {num_(page.high / page.sharp)});\n" + source + "\nvoid main() \{
+    return HEAD + "#define points (vec2(u_size) / {num_(page.sharp)})\n" + source + "\nvoid main() \{
   for (int i = 0; i < 4; i++) \{ n_[i] = float(u_a[i]) / 1000.; n_[i + 4] = float(u_b[i]) / 1000.; \}
   v_color = vec4(clamp(look(v_at).rgb, 0., 1.), 1);
 \}"
@@ -192,6 +193,6 @@ test "an effect is a list of steps, and each has its numbers":
 end
 
 test "a size is written as the driver wants it":
-    page = {wide: 800, high: 1001, sharp: 2}
-    assert "vec2(400.0, 500.5)" in program("", page)
+    assert "vec2(u_size) / 2.0)" in program("", {sharp: 2})
+    assert "vec2(u_size) / 2.625)" in program("", {sharp: 2.625})
 end

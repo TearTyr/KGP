@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: b9b3c66c973d17607c8b8457b2bb5bd72a9ea401
+  KRAVO: 08cf7b6b8dc70205ffa45a7b8c72f8b22d18bdb2
 
 jobs:
   tests:
@@ -39,7 +39,7 @@ jobs:
       - name: Layout, letters, pictures, movement, brush files
         run: |
           set -euo pipefail
-          for f in ui.kv pen.kv font.kv motion.kv stage.kv effects.kv wire.kv examples/intro/scene.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
+          for f in ui.kv surface.kv pen.kv font.kv motion.kv stage.kv effects.kv wire.kv examples/intro/scene.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
             echo "$f"; ./kravo/kravo test --allow-fs "$f"
           done
 
@@ -117,7 +117,7 @@ jobs:
               adb exec-out screencap > screen/now.raw
               ./look screen/now.raw "$density" > screen/now.txt || true
               tr '\n' ' ' < screen/now.txt; echo
-              if grep -q "^ground $1$" screen/now.txt && grep -q "^button" screen/now.txt; then
+              if grep -qE "^ground $1$" screen/now.txt && grep -qE "^(button|name)" screen/now.txt; then
                 adb exec-out screencap -p > "screen/$2.png"
                 return 0
               fi
@@ -182,10 +182,24 @@ jobs:
             adb shell am force-stop app.kgp.pages
             adb shell am start -W -n app.kgp.intro/kravo.Screen
             # It has the whole screen: also under Android's bar at the top it is night.
-            if look "2[2-9] 1[3-7] [12][0-9]" menu && grep -qE "^top [12][0-9] 1[0-9] [12][0-9]$" screen/now.txt; then
-              good=yes
-              read -r _ a b _ _ <<< "$(grep '^button' screen/now.txt)"
-              adb shell "input tap $a $b; for i in 1 2 3 4; do screencap -p /data/local/tmp/\$i.png; done"
+            night="[0-9]{1,2} [0-9]{1,2} [0-9]{1,2}"
+            if look "$night" menu && grep -qE "^top $night$" screen/now.txt && grep -q "^name" screen/now.txt; then
+              # It follows the phone when it is turned, and is still there after Android's start screen.
+              adb shell settings put system accelerometer_rotation 0
+              adb shell settings put system user_rotation 1
+              # A slow machine takes its time to turn.
+              turned() { for try in 1 2 3 4; do if look "$night" "$2" && grep -q "^name" screen/now.txt && grep -q "^size $1 " screen/now.txt; then return 0; fi; done; return 1; }
+              if turned "$high" side; then
+                adb shell input keyevent HOME
+                sleep 2
+                adb shell am start -W -n app.kgp.intro/kravo.Screen
+                adb shell settings put system user_rotation 0
+                if turned "$wide" again; then good=yes; fi
+              fi
+            fi
+            if [ -n "$good" ]; then
+              # Any of the lower words plays it again.
+              adb shell "input tap $((wide / 2)) $((high * 8 / 10)); for i in 1 2 3 4; do screencap -p /data/local/tmp/\$i.png; done"
               for i in 1 2 3 4; do adb exec-out cat /data/local/tmp/$i.png > screen/play$i.png; done
             fi
           fi
@@ -198,7 +212,7 @@ jobs:
             exit 1
           fi
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log2.txt; then exit 1; fi
-          for p in intro light moved second play1 play2 play3 play4 menu; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
+          for p in intro light moved second play1 play2 play3 play4 menu side again; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi
 
       - name: Keep the app and the pictures of the phone

@@ -562,6 +562,8 @@ Each has a default, so nothing waits. Change any of them.
 
 **An app has the whole screen** since Kravo's `["edges"]` line: it draws under Android's bars, `ui.SCREEN.edges` says how much they cover, and `bars` in an answer to `draw` makes their symbols dark or light. Before Android 11 it still stands between the bars.
 
-**DrawnDay does not use the new drawing yet.** Its layout comes from here, at a fixed commit, but a page in the WebView still draws it. It changes over at K12. For that the surface still lacks pictures, a keyboard, more than one finger, and word of when the app is hidden.
+**All fingers, the pen, turning, and being away** (`surface.kv`, 1 January 2027). An app may now hear of every finger and of the pen: its tool, tilt and pressure, and each place between two pictures, which a round line needs. Buttons still hear only the finger that came first. When nobody sees the app it is told, so that it can keep what must not be lost, and nothing is drawn; when it is seen again it is told too. Turning the phone keeps all shaders and letters on the graphics card. The check on Android's own phone turns the intro, leaves it and comes back. That machine has no pen and sends one finger, so pen and several fingers are tested only from written lines, and nobody has tried them on a phone.
 
-**Next:** the surface learns pictures, all fingers and the pen, and to keep its shaders when the size changes. Then effects on single things (K8) and the outlines. **Needed from the owner:** `KGP.apk` tried on the phone, the two lines it shows at the bottom, and how it feels.
+**DrawnDay does not use the new drawing yet.** Its layout comes from here, at a fixed commit, but a page in the WebView still draws it. It changes over at K12. For that the surface still lacks pictures and a keyboard.
+
+**Next:** the surface learns pictures. Then effects on single things (K8) and the outlines. **Needed from the owner:** `KGP.apk` tried on the phone, the two lines it shows at the bottom, and how it feels.

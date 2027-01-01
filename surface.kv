@@ -3,15 +3,27 @@
 #
 #   surface.run({
 #       size: when(page, dark, time): ... end,         the sheet (paint.sheet); also when it turns
-#       touch: when(what, x, y, time): ... end,        0 down, 1 up, 2 moves, 3 taken away
+#       touch: when(what, x, y, time): ... end,        0 down, 1 up, 2 moves, 3 taken away: the finger
+#                                                      that came first, and no other
 #       draw: when(time, work): return {frame, ground, moving, effects, bars} end,
 #                                                      `work`: what the last one took; effects.kv
 #                                                      `bars`: "dark" or "light" symbols in Android's bars
-#       back: when(): return true end                  true leaves the app
+#       back: when(): return true end,                 true leaves the app
+#   and, for an app that wants them:
+#       fingers: when(what, which, all): ... end,      "down", "up", "moves" or "taken"; `which` is the
+#                                                      number of the one that came or went
+#       away: when(): ... end,                         nobody sees the app: keep what must not be
+#                                                      lost now, because Android may end it
+#       here: when(time): ... end                      it is seen again
 #   })
 #
 # The sheet is the whole screen. `ui.SCREEN.edges` says how much of it lies under Android's bars and
 # the keyboard: left, top, right, bottom. Draw there, but put nothing there that is read or pressed.
+#
+# `all` are the fingers on the glass: {id, tool, tilt, way}. The tool is "finger", "pen", "eraser" or
+# "mouse", the tilt of a pen is 0 when it stands upright and 1.57 when it lies. `way` is every place
+# since the last time, [x, y, pressure, time], and the newest is the last: a pen tells more places
+# than there are pictures, and a line through all of them is round.
 #
 # Times are in milliseconds, places in points. While `moving` is true the next picture is asked
 # for as soon as the last one stands. Else nothing runs until something happens.
@@ -26,9 +38,18 @@ use "./wire.kv"
 use "./effects.kv"
 
 const LOOKS = 32                        # as many effects as the phone keeps
+const TOOLS = ["finger", "finger", "pen", "mouse", "eraser"]
+const WHAT = ["down", "up", "moves", "taken", "", "down", "up"]
+
+to fresh():
+    return {
+        page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0,
+        looks: {}, edges: [0, 0, 0, 0], dark: false, bars: "", first: -1, away: false
+    }
+end
 
 to run(app):
-    now = {page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0, looks: {}, edges: [0, 0, 0, 0], dark: false, bars: ""}
+    now = fresh()
     while true:
         line = sys.read_line()
         if line is none: return none end
@@ -39,24 +60,33 @@ to run(app):
             "touch" -> touch(app, now, m)
             "tick" -> tick(now, m)
             "back" -> back(app, now)
+            "away" -> away(app, now)
+            "here" -> here(app, now, m)
             default -> none
         end
-        if now.page is not none and not now.waiting and (now.changed or now.moving): show_(app, now) end
+        if now.page is not none and not now.waiting and not now.away and (now.changed or now.moving): show_(app, now) end
     end
 end
 
 to begin(app, now, m):
     now.time = m[5]
     sharp = m[3] / 160
+    before = now.page
     now.page = paint.sheet(m[1] / sharp, m[2] / sharp, sharp, "#000000", 0.4663)
-    # The picture of the letters is a new one over there.
-    letters.clear(now.shelf)
-    now.looks = {}
     now.waiting = false
     now.changed = true
-    print "gpu {json.stringify(["start", gpu.POINTS, gpu.PIECE, letters.SIDE])}"
+    now.away = false
     now.dark = math.floor(m[4] / 16) % 4 is 2
-    now.bars = ""
+    # When the phone is only turned, all that was sent is still over there.
+    if m[6] is 0 or before is none:
+        letters.clear(now.shelf)
+        now.looks = {}
+        now.bars = ""
+        print "gpu {json.stringify(["start", gpu.POINTS, gpu.PIECE, letters.SIDE])}"
+    else if before.sharp is not sharp:
+        # The effects know how many dots a point has.
+        now.looks = {}
+    end
     sized(app, now)
 end
 
@@ -74,9 +104,45 @@ to sized(app, now):
 end
 
 to touch(app, now, m):
-    now.time = m[4]
+    if now.page is none: return none end
+    all = m[3].map(when(f): return finger(f, now.page.sharp) end)
+    now.time = all[0].way[-1][3]
     now.changed = true
-    app.touch(m[1], m[2] / now.page.sharp, m[3] / now.page.sharp, now.time)
+    if app.has("fingers"): app.fingers(WHAT[m[1]], m[2], all) end
+    if m[1] is 0: now.first = m[2] end
+    for each f in all:
+        # Of more than one finger, only what the first does counts for a button.
+        if f.id is now.first and (m[1] <= 3 or m[1] is 6 and m[2] is f.id):
+            last = f.way[-1]
+            app.touch(ui.pick(m[1] is 6, 1, m[1]), last[0], last[1], now.time)
+            if m[1] is not 0 and m[1] is not 2: now.first = -1 end
+        end
+    end
+end
+
+# [number, tool, tilt, x, y, pressure, time, x, y, pressure, time, ...], the places in sixteenths
+# of a dot, the tilt and the pressure in parts of 1024.
+to finger(f, sharp):
+    way = []
+    for each i from 0 to (length of f - 3) / 4 - 1:
+        k = 3 + i * 4
+        way.add([f[k] / 16 / sharp, f[k + 1] / 16 / sharp, f[k + 2] / 1024, f[k + 3]])
+    end
+    return {id: f[0], tool: TOOLS[f[1]], tilt: f[2] / 1024, way: way}
+end
+
+to away(app, now):
+    now.away = true
+    now.first = -1
+    if app.has("away"): app.away() end
+end
+
+to here(app, now, m):
+    now.away = false
+    now.waiting = false
+    now.changed = true
+    now.time = m[1]
+    if app.has("here"): app.here(now.time) end
 end
 
 to tick(now, m):
@@ -132,4 +198,53 @@ to step(now, s):
         out.add(n)
     end
     return out
+end
+
+test "a pen tells every place between two pictures, and how it is pressed":
+    f = finger([3, 2, 512, 160, 320, 1024, 7, 176, 336, 512, 9], 2)
+    assert f.id is 3 and f.tool is "pen" and f.tilt is 0.5
+    assert f.way is [[5, 10, 1, 7], [5.5, 10.5, 0.5, 9]]
+end
+
+test "a button hears only the finger that came first":
+    now = fresh()
+    now.page = {sharp: 1}
+    heard = []
+    all = []
+    app = {
+        touch: when(what, x, y, time): heard.add([what, x]) end,
+        fingers: when(what, which, them): all.add([what, which, length of them]) end
+    }
+    one = [0, 1, 0, 160, 0, 1024, 1]
+    two = [1, 1, 0, 800, 0, 1024, 1]
+    for each m in [[0, 0, [one]], [5, 1, [one, two]], [2, 0, [one, two]], [6, 0, [one, two]], [2, 1, [two]], [1, 1, [two]]]:
+        touch(app, now, ["touch", m[0], m[1], m[2]])
+    end
+    assert heard is [[0, 10], [2, 10], [1, 10]]
+    assert all is [["down", 0, 1], ["down", 1, 2], ["moves", 0, 2], ["up", 0, 2], ["moves", 1, 1], ["up", 1, 1]]
+end
+
+test "a turned phone is sent nothing twice, and a new surface all":
+    now = fresh()
+    sizes = []
+    app = {size: when(page, dark, time): sizes.add([page.wide, page.high]) end}
+    begin(app, now, ["size", 1080, 2400, 480, 33, 5, 0])
+    now.looks["a"] = 0
+    now.bars = "dark"
+    begin(app, now, ["size", 2400, 1080, 480, 33, 6, 1])
+    assert now.looks.has("a") and now.bars is "dark" and now.dark
+    begin(app, now, ["size", 2400, 1080, 480, 33, 7, 0])
+    assert now.looks is {} and now.bars is ""
+    assert sizes is [[1080, 2400], [2400, 1080], [2400, 1080]]
+end
+
+test "nothing is drawn for nobody, and it is told when the app is seen again":
+    now = fresh()
+    told = []
+    app = {away: when(): told.add("away") end, here: when(time): told.add(time) end}
+    now.waiting = true
+    away(app, now)
+    assert now.away
+    here(app, now, ["here", 90])
+    assert not now.away and not now.waiting and now.changed and told is ["away", 90]
 end

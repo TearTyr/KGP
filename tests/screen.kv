@@ -1,7 +1,7 @@
 # Looks at a picture of the phone's screen, as `adb exec-out screencap` gives it: width, height
 # and two more numbers of four bytes, and then four bytes for each dot.
 #   kravo run --allow-fs tests/screen.kv -- FILE DENSITY
-# Prints the color of the ground, and where the buttons of examples/first stand.
+# Prints the color of the ground, of the edge at the top, and where the buttons of examples/first stand.
 use sys
 use sys.fs
 use math
@@ -25,6 +25,7 @@ for each y from 0 to high - 1:
     if near(dot(b, x, y), [240, 88, 108]): rows.add(y) end
 end
 print "ground {dot(b, 8, math.floor(high * 0.9)).join(" ")}"
+print "top {dot(b, 8, 3).join(" ")}"
 if length of rows > 20:
     middle = math.round((rows[0] + rows[-1]) / 2)
     print "button {math.round(wide / 2)} {middle} {math.round(wide / 2)} {math.round(middle + 76 * sharp)}"

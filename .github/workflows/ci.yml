@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: 687eb2075d77d174a0db7d3bd43ea416dd024679
+  KRAVO: 62e963dc92b740c08d8b9bb6a15315b5f1afaf81
 
 jobs:
   tests:
@@ -181,11 +181,12 @@ jobs:
             adb install intro.apk
             adb shell am force-stop app.kgp.pages
             adb shell am start -W -n app.kgp.intro/kravo.Screen
-            if look "2[2-9] 1[3-7] [12][0-9]" menu; then
+            # It has the whole screen: also under Android's bar at the top it is night.
+            if look "2[2-9] 1[3-7] [12][0-9]" menu && grep -qE "^top [12][0-9] 1[0-9] [12][0-9]$" screen/now.txt; then
               good=yes
               read -r _ a b _ _ <<< "$(grep '^button' screen/now.txt)"
-              adb shell "input tap $a $b; sleep 1; screencap -p /data/local/tmp/i.png"
-              adb exec-out cat /data/local/tmp/i.png > screen/play.png
+              adb shell "input tap $a $b; for i in 1 2 3 4; do screencap -p /data/local/tmp/\$i.png; done"
+              for i in 1 2 3 4; do adb exec-out cat /data/local/tmp/$i.png > screen/play$i.png; done
             fi
           fi
           adb logcat -d -v brief > screen/log2.txt
@@ -197,7 +198,7 @@ jobs:
             exit 1
           fi
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log2.txt; then exit 1; fi
-          for p in intro light moved second play menu; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
+          for p in intro light moved second play1 play2 play3 play4 menu; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi
 
       - name: Keep the app and the pictures of the phone

@@ -367,6 +367,8 @@ to draw(out, n, group, tap):
         t = length of out.taps
         name = words_of(n)
         id = s.get("key", name)
+        # "Words: a" becomes "Words: ab" while somebody types, and is still the same field.
+        if s.has("input") and not s.has("key"): id = name.split(": ")[0] end
         while out.actions.has(id): id = "{id}+" end
         out.actions[id] = s
         new = {id: id, g: g, box: n.box, name: name}

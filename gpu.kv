@@ -19,12 +19,12 @@ const FRAME_ONLY = 4
 const POINTS = "#version 300 es
 precision highp float;
 uniform ivec2 u_screen;
-layout(location = 0) in vec4 a_at;
-layout(location = 1) in vec4 a_form;
-layout(location = 2) in vec4 a_part;
-layout(location = 3) in vec4 a_color;
-layout(location = 4) in vec4 a_clip;
-layout(location = 5) in vec4 a_edge;
+layout(location = 0) in ivec4 i_at;
+layout(location = 1) in ivec4 i_form;
+layout(location = 2) in ivec4 i_part;
+layout(location = 3) in ivec4 i_color;
+layout(location = 4) in ivec4 i_clip;
+layout(location = 5) in ivec4 i_edge;
 out vec2 v_at, v_dot, v_part;
 flat out vec4 v_size, v_form, v_clip, v_edge;
 out vec4 v_fill;
@@ -32,6 +32,7 @@ flat out vec4 v_line;
 flat out float v_kind;
 vec3 color(float n) \{ return vec3(floor(n / 65536.), mod(floor(n / 256.), 256.), mod(n, 256.)) / 255.; \}
 void main() \{
+  vec4 a_at = vec4(i_at), a_form = vec4(i_form), a_part = vec4(i_part), a_color = vec4(i_color), a_clip = vec4(i_clip), a_edge = vec4(i_edge);
   vec2 corner = vec2(ivec2(0x1A, 0x34) >> gl_VertexID & 1);
   v_kind = floor(a_color.w / 256.);
   float there = mod(a_color.w, 256.) / 255.;

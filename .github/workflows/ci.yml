@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Kravo that KGP is built with. Change it on purpose.
-  KRAVO: c1a081a0aa59693e100fc35e9ad1b7650f41635f
+  KRAVO: 6303fa126d73fa79706aaa4c936e2c32a1b87278
 
 jobs:
   tests:
@@ -69,6 +69,7 @@ jobs:
           (cd kravo && ./kravo build android/apk.kv -o apk --allow-fs --allow-run)
           ./kravo/apk key "$RUNNER_TEMP/kgp.key"
           ./kravo/apk build examples/first --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o KGP.apk
+          ./kravo/apk build examples/probe --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o Probe.apk
           ./kravo/kravo build tests/screen.kv -o look --allow-fs
 
       - name: Start a phone
@@ -93,6 +94,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p screen
+          adb install Probe.apk
+          adb shell am start -W -n app.kgp.probe/kravo.Screen
+          sleep 20
+          echo "PROBE"
+          adb logcat -d -v brief -s kravo | head -40
+          adb uninstall app.kgp.probe
           adb install KGP.apk
           adb logcat -c
           adb shell am start -W -n app.kgp.first/kravo.Screen

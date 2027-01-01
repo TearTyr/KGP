@@ -1,0 +1,36 @@
+# Which part of a picture does a driver refuse? The host logs the corner of each.
+use sys
+use json
+use "../../gpu.kv"
+use "../../wire.kv"
+
+const HEAD = "#version 300 es\nprecision highp float;\n"
+const RED_ = "#version 300 es\nprecision highp float;\nout vec4 color;\nvoid main() \{ color = vec4(1, 0, 0, 1); \}"
+const WHOLE_ = "vec2 p = vec2(ivec2(0x1A, 0x34) >> gl_VertexID & 1) * 2. - 1.;"
+
+to heard():
+    m = json.parse(sys.read_line())
+    while m[0] is not "size" and m[0] is not "tick": m = json.parse(sys.read_line()) end
+    return m
+end
+
+to probe(name, points, piece, shape):
+    print "probe {name}"
+    print "gpu {json.stringify(["start", points, piece, 1024])}"
+    print "gpu [\"draw\",1,\"{wire.numbers(shape)}\"]"
+    heard()
+end
+
+to main():
+    m = heard()
+    shape = [0, 0, m[1] * 16, m[2] * 16, 0, 0, 0, 0, 0, 0, 0, 0, 1445137, 0, 0, 255, 0, 0, m[1] * 16, m[2] * 16, -1000000, 1000000, 0, 0]
+    probe("numbers of the corner only", HEAD + "void main() \{ " + WHOLE_ + " gl_Position = vec4(p, 0, 1); \}", RED_, shape)
+    probe("the size of the screen", HEAD + "uniform ivec2 u_screen; void main() \{ " + WHOLE_ + " gl_Position = vec4(u_screen.x > 0 ? p : vec2(9), 0, 1); \}", RED_, shape)
+    probe("numbers of the shape", HEAD + "layout(location = 0) in ivec4 i_at; uniform ivec2 u_screen; void main() \{ " + WHOLE_ + " gl_Position = vec4(i_at.z == u_screen.x * 16 ? p : vec2(9), 0, 1); \}", RED_, shape)
+    probe("our corners", gpu.POINTS, "#version 300 es\nprecision highp float;\nin vec4 v_fill;\nout vec4 color;\nvoid main() \{ color = vec4(v_fill.rgb, 1); \}", shape)
+    probe("all of ours", gpu.POINTS, gpu.PIECE, shape)
+    print "probe end"
+    while true: heard() end
+end
+
+main()

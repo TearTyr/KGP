@@ -3,7 +3,7 @@
 Screens, motion graphics and drawing for [Kravo](https://github.com/TearTyr/Kravo), written in Kravo and nothing else.
 One program becomes an Android app or a Windows EXE, with no HTML, CSS or JavaScript, no Kotlin and no game engine. Its model is GPUI, which draws the editor Zed.
 
-**Status, 1 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. [examples/pages](examples/pages/main.kv) is an app of pages: a list that a finger moves, and pages that come and go. [examples/intro](examples/intro/scene.kv) is a draft of the intro of Drawnday: a thread winds into the name, blades and light rush out of a tunnel, and its last shapes are the menu. Nobody has run them on a real phone yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
+**Status, 1 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. [examples/pages](examples/pages/main.kv) is an app of pages: a list that a finger moves, and pages that come and go. [examples/intro](examples/intro/scene.kv) is a draft of the intro of Drawnday: a thread winds into the name, blades and light rush out of a tunnel, and it ends in a menu of light words. Nobody has run them on a real phone yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## What it is for
 
@@ -41,7 +41,7 @@ apk key kgp.key                                                # once; never com
 apk build examples/first --key kgp.key --kravo ./kravo -o KGP.apk
 apk build examples/pages --key kgp.key --kravo ./kravo -o pages.apk
 apk build examples/intro --key kgp.key --kravo ./kravo -o intro.apk
-for f in ui font motion stage effects wire examples/intro/scene tests/layout tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
+for f in ui pen font motion stage effects wire examples/intro/scene tests/layout tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
 ```
 
 | File | What it does |
@@ -51,6 +51,7 @@ for f in ui font motion stage effects wire examples/intro/scene tests/layout tes
 | `stage.kv` | What moves between two frames, and what a finger does: pages, blades, lists, presses, sliders |
 | `effects.kv` | Glow, blur, color split, water and your own, over the whole picture |
 | `font.kv`, `letters.kv` | Reads fonts, draws letters |
+| `pen.kv` | A thin font of our own as lines of a pen |
 | `paint.kv`, `png.kv` | Draws a frame without a graphics card, into a file |
 | `gpu.kv`, `surface.kv`, `wire.kv` | Draws a frame on the phone's graphics card, and hears the finger |
 | `studio/sut.kv` | Reads Clip Studio's brush files |

@@ -14,6 +14,8 @@ const LETTER = 1
 const LINE = 2
 const CORNERS = 3
 const FRAME_ONLY = 4
+const SHADE_RIGHT = 5
+const SHADE_DOWN = 6
 
 # shortcut: written in the language of the driver, until KGP translates them from Kravo (L11)
 const POINTS = "#version 300 es
@@ -88,6 +90,10 @@ void main() \{
     float t = clamp(v_at.x / max(v_size.z, .001), 0., 1.);
     there = part(mix(v_form.x, v_form.y, t) / 2. - length(vec2(v_at.x - clamp(v_at.x, 0., v_size.z), v_at.y)));
     c = mix(v_fill, v_line, t);
+  \} else if (v_kind > 4.) \{
+    float t = clamp(v_kind == 5. ? v_at.x / v_size.z : v_at.y / v_size.w, 0., 1.);
+    there = part(inside(v_at, v_size.zw)) * mix(v_form.w, 1., t);
+    c = mix(v_fill, v_line, t);
   \} else if (v_kind != 3.) \{
     float d = inside(v_at, v_size.zw), within = v_form.w > 0. ? part(d - v_form.w) : 1.;
     there = part(d);
@@ -139,7 +145,18 @@ to shapes(frame, page, shelf):
                 thick = fine(item.border[0])
                 line = one(item.border[1])
             end
-            if kind is BOX or thick > 0:
+            if item.has("shade"):
+                kind = SHADE_DOWN
+                if item.shade[0] is -2: kind = SHADE_RIGHT end
+                line = one(item.shade[1])
+                # How much of the first color there is: nothing where no color was given.
+                thick = FINE
+                if item.fill is none:
+                    fill = line
+                    thick = 0
+                end
+                add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], item.g, kind, dim)
+            else if kind is BOX or thick > 0:
                 add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], item.g, kind, dim)
             end
         else if item.k is "text":

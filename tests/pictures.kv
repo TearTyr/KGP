@@ -64,3 +64,21 @@ if sys.args() is ["new"]: fs.write_bytes(here() + "shapes.png", shapes()) end
 test "every shape looks as it did":
     assert shapes() is fs.read_bytes(here() + "shapes.png")
 end
+
+test "one color becomes another, to the right and downward":
+    ui.SCREEN.wide = 40
+    ui.SCREEN.high = 30
+    box = when(x): return ui.div().absolute(x, 5).width(10).height(20) end
+    frame = ui.frame(ui.div().children([box(0).bg("#000000").shade("#c86428"), box(15).bg("#ffffff").shade("#000000", "y"), box(30).shade("#ffffff", "y")]))
+    dots = paint.paint(frame, paint.sheet(40, 30, 1, "#640000", ui.SCREEN.lean), letters.shelf())
+    at = when(x, y):
+        c = dots[y * 40 + x]
+        return [math.floor(c / 65536), math.floor(c / 256) % 256, c % 256]
+    end
+    # The middle of a dot counts: 0.05, 0.45 and 0.95 of the way.
+    assert [at(0, 10), at(4, 10), at(9, 10)] is [[10, 5, 2], [90, 45, 18], [190, 95, 38]]
+    assert [at(18, 5), at(18, 24)] is [[249, 249, 249], [6, 6, 6]]
+    # Without a first color it comes out of what is behind it.
+    assert [at(35, 5), at(35, 24)] is [[104, 6, 6], [251, 249, 249]]
+    assert [at(12, 10), at(0, 4)] is [[100, 0, 0], [100, 0, 0]]
+end

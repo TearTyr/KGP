@@ -66,6 +66,8 @@ model Node:
     # --- how they look ---
 
     to bg(color): return self.set("bg", color) end
+    # From the color of `bg` to this one, to the right ("x") or downward ("y").
+    to shade(color, way = "x"): return self.set("shade", [pick(way is "x", -2, -1), color]) end
     to border(width, color): return self.set("border", [width, color]) end
     to line_above(color): return self.set("above", color) end
     to line_below(color, thick = 1): return self.set("below", [color, thick]) end
@@ -384,9 +386,10 @@ to draw(out, n, group, tap):
         out.says.add({g: g, box: n.box, name: words_of(n), title: font_of(n) is in ["title", "loud", "name"]})
     end
     lean = s.get("cut", [false, false]).map(when(yes): return pick(yes, h * SCREEN.lean, 0) end)
-    if s.has("bg") or s.has("border"):
+    if s.has("bg") or s.has("border") or s.has("shade"):
         item = {k: "box", g: g, t: t, box: n.box, cut: lean, round: s.get("round", 0), fill: s.get("bg", none)}
         if s.has("border"): item.border = s.border end
+        if s.has("shade"): item.shade = s.shade end
         out.items.add(item)
     end
     if s.has("above"): out.items.add({k: "box", g: g, t: t, box: [x, y, w, 1], cut: [0, 0], round: 0, fill: s.above}) end

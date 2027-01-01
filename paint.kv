@@ -118,6 +118,20 @@ to box(page, w, item, dim):
         line = rgb(item.border[1])
     end
     s = page.sharp
+    if item.has("shade"):
+        # From one color to another, to the right (-2) or downward (-1); from nothing when there is no first one.
+        last_ = rgb(item.shade[1])
+        first_ = fill otherwise last_
+        from = 1
+        if fill is none: from = 0 end
+        each_dot(page, w, b[0], b[1], b[0] + b[2], b[1] + b[3], when(i, x, y, there):
+            part = part_of((y - b[1]) / b[3])
+            if item.shade[0] is -2: part = part_of((x - b[0]) / b[2]) end
+            there *= part_of(inside(x - b[0], y - b[1], b[2], b[3], item.cut, item.get("round", 0)) * s + 0.5) * dim
+            lay(page, i, [0, 1, 2].map(when(k): return first_[k] + (last_[k] - first_[k]) * part end), there * (from + (1 - from) * part))
+        end)
+        return none
+    end
     each_dot(page, w, b[0], b[1], b[0] + b[2], b[1] + b[3], when(i, x, y, there):
         d = inside(x - b[0], y - b[1], b[2], b[3], item.cut, item.get("round", 0))
         there *= part_of(d * s + 0.5) * dim

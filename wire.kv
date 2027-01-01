@@ -1,0 +1,52 @@
+# Base64 (RFC 4648) for what goes to the phone's side. Two signs at a time, for speed.
+use bit
+
+const SIGNS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+to all_pairs():
+    out = []
+    for each a in SIGNS:
+        for each b in SIGNS: out.add(a + b) end
+    end
+    return out
+end
+
+const PAIRS = all_pairs()
+
+to three(out, n):
+    out.add(PAIRS[bit.shr(n, 12)])
+    out.add(PAIRS[bit.band(n, 4095)])
+end
+
+# Whole numbers as four bytes each, the lowest first. Their count can be divided by three.
+to numbers(list):
+    out = []
+    for each i from 0 to length of list / 3 - 1:
+        a = list[i * 3]
+        b = list[i * 3 + 1]
+        c = list[i * 3 + 2]
+        three(out, bit.bor(bit.shl(bit.band(a, 255), 16), bit.bor(bit.band(a, 65280), bit.band(bit.shr(a, 16), 255))))
+        three(out, bit.bor(bit.shl(bit.band(bit.shr(a, 24), 255), 16), bit.bor(bit.shl(bit.band(b, 255), 8), bit.band(bit.shr(b, 8), 255))))
+        three(out, bit.bor(bit.band(b, 16711680), bit.bor(bit.shl(bit.band(bit.shr(b, 24), 255), 8), bit.band(c, 255))))
+        three(out, bit.bor(bit.shl(bit.band(bit.shr(c, 8), 255), 16), bit.bor(bit.shl(bit.band(bit.shr(c, 16), 255), 8), bit.band(bit.shr(c, 24), 255))))
+    end
+    return out.join("")
+end
+
+to bytes(list):
+    out = []
+    left = length of list % 3
+    for each i from 0 to (length of list - left) / 3 - 1: three(out, list[i * 3] * 65536 + list[i * 3 + 1] * 256 + list[i * 3 + 2]) end
+    at = length of list - left
+    if left is 1: out.add(PAIRS[list[at] * 16] + "==") end
+    if left is 2:
+        n = list[at] * 1024 + list[at + 1] * 4
+        out.add(PAIRS[bit.shr(n, 6)] + SIGNS[bit.band(n, 63)] + "=")
+    end
+    return out.join("")
+end
+
+example bytes("foobar".bytes()) is "Zm9vYmFy"
+example bytes("fooba".bytes()) is "Zm9vYmE="
+example bytes("foob".bytes()) is "Zm9vYg=="
+example numbers([1, -2, 305419896]) is bytes([1, 0, 0, 0, 254, 255, 255, 255, 120, 86, 52, 18])

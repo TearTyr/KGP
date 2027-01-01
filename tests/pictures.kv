@@ -1,17 +1,19 @@
 # Pictures that must come out dot for dot, on every kind of processor.
 #   kravo test --allow-fs tests/pictures.kv     compares
-#   kravo run tests/pictures.kv --allow-fs      draws them anew: look at them before you keep them
+#   kravo run --allow-fs tests/pictures.kv -- new   draws them anew: look at them before you keep them
 use math
+use sys
 use sys.fs
 use "../ui.kv"
 use "../paint.kv"
 use "../png.kv"
+use "../letters.kv"
 
 const WIDE = 320
 const HIGH = 240
 
 # Every kind of shape.
-to shapes():
+to scene():
     ui.SCREEN.wide = WIDE
     ui.SCREEN.high = HIGH
     d = when(x, y, w, h): return ui.div().absolute(x, y).width(w).height(h) end
@@ -46,12 +48,18 @@ to shapes():
     end
     frame.items.add(ring)
     frame.items.add({k: "mesh", g: 0, points: [130, 220, 300, 230, 220, 156], colors: ["#f0586c", "#f5e9ec", "#3b78b5"], corners: [0, 1, 2]})
-    return png.packed(paint.paint(frame, WIDE, HIGH, 2, "#160d11", ui.SCREEN.lean), WIDE * 2)
+    return frame
+end
+
+to shapes():
+    frame = scene()
+    return png.packed(paint.paint(frame, paint.sheet(WIDE, HIGH, 2, "#160d11", ui.SCREEN.lean), letters.shelf()), WIDE * 2)
 end
 
 to here(): return ui.pick(fs.exists("tests"), "tests/", "") end
 
-fs.write_bytes(here() + "shapes.png", shapes())
+# Only when asked: `kravo test` runs this part of the file too.
+if sys.args() is ["new"]: fs.write_bytes(here() + "shapes.png", shapes()) end
 
 test "every shape looks as it did":
     assert shapes() is fs.read_bytes(here() + "shapes.png")

@@ -78,6 +78,10 @@ model Node:
     to centered(): return self.set("centered", true) end
     to contain(): return self.set("contain", true) end
     to dim(part): return self.set("dim", part) end
+    # For a program that works out each picture: where it is now, and how much of it is there
+    # with all that is in it. Nothing around it makes room.
+    to move(x, y): return self.set("move", [x, y]) end
+    to fade(part): return self.set("fade", part) end
 
     # --- what they do ---
 
@@ -241,6 +245,10 @@ end
 to line_height(n): return math.round(size_of(n) * LINES[font_of(n)]) end
 
 to place(n, x, y, wide, high):
+    if n.s.has("move"):
+        x += n.s.move[0]
+        y += n.s.move[1]
+    end
     n.box = [x, y, wide, high]
     p = pad_of(n)
     left = x + p[3]
@@ -326,6 +334,7 @@ end
 
 to draw(out, n, group, tap):
     s = n.s
+    begun = length of out.items
     x = n.box[0]
     y = n.box[1]
     w = n.box[2]
@@ -411,6 +420,9 @@ to draw(out, n, group, tap):
     end
     if s.get("dim", 1) < 1: out.items[-1].dim = s.dim end
     for each k in n.kids: draw(out, k, g, t) end
+    if s.has("fade"):
+        for each i from begun to length of out.items - 1: out.items[i].dim = out.items[i].get("dim", 1) * s.fade end
+    end
     if g is not group: out.groups[g].last = length of out.items end
 end
 

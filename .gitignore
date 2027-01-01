@@ -1,1 +1,4 @@
 kravo/
+.kravo/
+*.apk
+*.key

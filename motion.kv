@@ -1,0 +1,91 @@
+# How things move. Everything here is a number from 0 to 1 that depends on the time, so that
+# any moment of a scene can be drawn, also without a phone.
+use math
+
+# How far something is that begins at `start` and takes `over` (the same unit as `time`).
+#   "even"   as fast all the way          "soft"  slow at both ends
+#   "out"    fast, and then it settles    "snap"  the same, much sharper
+#   "in"     slow, and then it is gone    "bounce" past the end and back, as a spring
+to at(time, start, over, way = "out"):
+    t = math.min(1, math.max(0, (time - start) / over))
+    if t is 0 or t is 1: return t end
+    u = 1 - t
+    if way is "even": return t end
+    if way is "soft": return t * t * (3 - 2 * t) end
+    if way is "in": return t * t * t end
+    if way is "snap": return 1 - u * u * u * u * u end
+    if way is "bounce": return 1 - math.exp(-6 * t) * math.cos(9.4248 * t) * u end
+    return 1 - u * u * u
+end
+
+to between(a, b, part): return a + (b - a) * part end
+
+# Two forms with the same number of points, and what lies between them.
+to morph(a, b, part):
+    out = []
+    for each i from 0 to length of a - 1: out.add(a[i] + (b[i] - a[i]) * part) end
+    return out
+end
+
+const HEX = "0123456789abcdef"
+
+to digit(c):
+    n = c.code()
+    if n > 96: return n - 87 end
+    return n - 48
+end
+
+# "#rrggbb" on its way to another color.
+to color(a, b, part):
+    out = "#"
+    for each i in [1, 3, 5]:
+        x = digit(a[i]) * 16 + digit(a[i + 1])
+        v = math.round(x + (digit(b[i]) * 16 + digit(b[i + 1]) - x) * math.min(1, math.max(0, part)))
+        out += HEX[math.floor(v / 16)] + HEX[v % 16]
+    end
+    return out
+end
+
+# A spring can be caught and sent elsewhere on its way, which `at` cannot.
+model Spring:
+    value = 0
+    goal = 0
+    speed = 0
+    stiff = 320
+    brake = 18
+
+    to go(goal): self.goal = goal end
+
+    # In small steps, so that a late picture does not make it jump.
+    to pass(ms):
+        left = math.min(ms, 64)
+        while left > 0:
+            s = math.min(left, 4) / 1000
+            self.speed += ((self.goal - self.value) * self.stiff - self.speed * self.brake) * s
+            self.value += self.speed * s
+            left -= 4
+        end
+        if self.still():
+            self.value = self.goal
+            self.speed = 0
+        end
+    end
+
+    to still(): return math.abs(self.goal - self.value) < 0.001 and math.abs(self.speed) < 0.01 end
+end
+
+example at(5, 0, 10, "even") is 0.5
+example at(20, 0, 10, "bounce") is 1
+example color("#000000", "#ff8000", 0.5) is "#804000"
+
+test "a spring arrives, and stays":
+    s = Spring()
+    s.go(1)
+    most = 0
+    for each i from 1 to 200:
+        s.pass(8)
+        most = math.max(most, s.value)
+    end
+    assert most > 1 and most < 1.6, "{most}"
+    assert s.still() and s.value is 1
+end

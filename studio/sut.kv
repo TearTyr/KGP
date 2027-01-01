@@ -52,7 +52,7 @@ to settings_of(row, unknown):
         value = row[column]
         if value is none or value is "" or value is []: continue end
         if value is a list:
-            value = curve_in(value) otherwise material_in(value)
+            value = curve_in(value) otherwise effect_in(value) otherwise table_in(value) otherwise material_in(value)
             if value is none:
                 unknown[column] = true
                 continue
@@ -75,6 +75,55 @@ to curve_in(blob):
         numbers.add(bit.float_from_bits(bits))
     end
     return numbers
+end
+
+# What the pen changes about a setting (seen in real files of version 5, nowhere described):
+# twelve numbers, of which the third says what counts, and then two curves. The second curve
+# and the other numbers are kept, but what they mean is not certain.
+to effect_in(blob):
+    if length of blob < 48 or length of blob % 4 is not 0 or big(blob, 0, 4) is not 48: return none end
+    n = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(when(i): return signed(blob, i * 4) end)
+    if n[8] < 0 or n[9] < 0 or 48 + n[8] + n[9] is not length of blob: return none end
+    first = points_in(blob.slice(48, 48 + n[8]))
+    second = points_in(blob.slice(48 + n[8]))
+    if first is none or second is none: return none end
+    return {pressure: bit.band(n[2], 16) is not 0, least: n[3] / 100, curve: first, numbers: n, second: second}
+end
+
+# A curve as a flat list x, y, x, y, each from 0 to 1.
+to points_in(blob):
+    if blob is empty: return [] end
+    if length of blob < 12 or big(blob, 0, 4) is not 12 or big(blob, 8, 4) is not 16: return none end
+    count = big(blob, 4, 4)
+    if length of blob is not 12 + count * 16: return none end
+    out = []
+    for each i from 0 to count * 2 - 1:
+        bits = big(blob, 12 + i * 8, 8)
+        if bit.band(bit.shr(bits, 52), 2047) is 2047: return none end
+        out.add(bit.float_from_bits(bits))
+    end
+    return out
+end
+
+# Rows of whole numbers: twelve, how many rows, how many bytes in each.
+to table_in(blob):
+    if length of blob < 12 or big(blob, 0, 4) is not 12: return none end
+    count = big(blob, 4, 4)
+    wide = big(blob, 8, 4)
+    if wide < 4 or wide > 64 or wide % 4 is not 0 or 12 + count * wide is not length of blob: return none end
+    rows_ = []
+    for each i from 0 to count - 1:
+        row = []
+        for each k from 0 to wide / 4 - 1: row.add(signed(blob, 12 + i * wide + k * 4)) end
+        rows_.add(row)
+    end
+    return rows_
+end
+
+to signed(blob, at):
+    n = big(blob, at, 4)
+    if n > 2147483647: return n - 4294967296 end
+    return n
 end
 
 to material_in(blob):
@@ -460,4 +509,16 @@ test "many false beginnings of a picture take no time":
         for each b in [0, 0, 0, 8, 1, 1, 1, 1]: blob.add(b) end
     end
     assert last_picture(blob) is none
+end
+
+test "what pressure changes":
+    to four(n): return [bit.band(bit.shr(n, 24), 255), bit.band(bit.shr(n, 16), 255), bit.band(bit.shr(n, 8), 255), bit.band(n, 255)] end
+    blob = []
+    for each n in [48, 496, 16, 72, 100, 0, -1, 0, 44, 0, 150, 0, 12, 2, 16, 0, 0, 0, 0, 1071644672, 0, 1072693248, 0]:
+        for each b in four(n): blob.add(b) end
+    end
+    e = effect_in(blob)
+    assert [e.pressure, e.least, e.curve, e.numbers[6], e.second] is [true, 0.72, [0.0, 0.0, 0.5, 1.0], -1, []]
+    assert effect_in(blob.slice(0, 88)) is none
+    assert table_in([0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 7]) is [[7]]
 end

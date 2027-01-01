@@ -1,0 +1,472 @@
+# Reads TrueType fonts and draws their letters: https://learn.microsoft.com/typography/opentype/spec/
+# A font may come from a stranger, so every place in it is checked before use.
+use bit
+use math
+use random
+use "./fonts.kv"
+use "./metrics.kv"
+
+const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const NEEDED = ["head", "maxp", "cmap", "hhea", "hmtx", "loca", "glyf"]
+# Enough for every real letter, and too few to keep a damaged font busy for long.
+const MOST_POINTS = 20000
+const MOST_PARTS = 200
+const MOST_EMS = 8
+
+to bad(why): raise "This font cannot be read: " + why end
+
+to byte(list, at):
+    if at < 0 or at >= length of list: bad("it ends too early") end
+    return list[at]
+end
+
+to word(list, at):
+    if at < 0 or at + 2 > length of list: bad("it ends too early") end
+    return list[at] * 256 + list[at + 1]
+end
+
+to signed(list, at):
+    n = word(list, at)
+    if n > 32767: return n - 65536 end
+    return n
+end
+
+to long(list, at): return word(list, at) * 65536 + word(list, at + 2) end
+
+# --- opening ---
+
+to open(bytes):
+    if length of bytes < 12 or (long(bytes, 0) is not 65536 and long(bytes, 0) is not 1953658213): bad("it is not a TrueType font") end
+    font = {kern: []}
+    for each i from 0 to word(bytes, 4) - 1:
+        row = 12 + i * 16
+        start = long(bytes, row + 8)
+        size = long(bytes, row + 12)
+        name = ""
+        for each k from 0 to 3: name += bit.chr(byte(bytes, row + k)) end
+        if name is not "kern" and NEEDED.filter(when(n): return n is name end) is []: continue end
+        if start + size > length of bytes: bad("its table {name} ends too early") end
+        font[name] = bytes.slice(start, start + size)
+    end
+    for each name in NEEDED:
+        if not font.has(name): bad("it has no table {name}") end
+    end
+    font.em = word(font.head, 18)
+    if font.em < 16 or font.em > 16384: bad("its size is wrong") end
+    font.glyphs = word(font.maxp, 4)
+    font.widths = word(font.hhea, 34)
+    if font.widths < 1 or font.widths > font.glyphs or length of font.hmtx < font.widths * 4: bad("its widths are missing") end
+    font.chars = -1
+    for each i from 0 to word(font.cmap, 2) - 1:
+        at = long(font.cmap, 8 + i * 8)
+        if font.chars < 0 and word(font.cmap, at) is 4: font.chars = at end
+    end
+    if font.chars < 0: bad("it has no list of letters that is known here") end
+    # Only pairs of letters beside each other, in the plain form of the table.
+    if length of font.kern < 18 or word(font.kern, 0) > 0 or word(font.kern, 8) % 8 is not 1 or word(font.kern, 8) > 255: font.kern = [] end
+    return font
+end
+
+to named(name): return open(decoded(fonts.FONTS[name])) end
+
+# The bytes of a text in base64. The zeros that "=" stands for belong to no table.
+to decoded(base64):
+    values = []
+    for each i from 0 to 127: values.add(0) end
+    for each i from 0 to 63: values[DIGITS[i].code()] = i end
+    code = base64.bytes()
+    out = []
+    at = 0
+    while at < length of code:
+        n = values[code[at]] * 262144 + values[code[at + 1]] * 4096 + values[code[at + 2]] * 64 + values[code[at + 3]]
+        out.add(bit.shr(n, 16))
+        out.add(bit.band(bit.shr(n, 8), 255))
+        out.add(bit.band(n, 255))
+        at += 4
+    end
+    return out
+end
+
+# --- letters and their widths ---
+
+# The glyph of a character, or 0.
+to find(font, code):
+    map = font.cmap
+    ends = font.chars + 14
+    size = math.floor(word(map, font.chars + 6) / 2) * 2
+    at = 0
+    while at < size and word(map, ends + at) < code: at += 2 end
+    if at >= size: return 0 end
+    starts = ends + size + 2 + at
+    first = word(map, starts)
+    if first > code: return 0 end
+    glyph = code
+    far_off = word(map, starts + size * 2)
+    if far_off > 0: glyph = word(map, starts + size * 2 + far_off + (code - first) * 2) end
+    if glyph is 0: return 0 end
+    glyph = (glyph + word(map, starts + size)) % 65536
+    if glyph >= font.glyphs: bad("a letter is missing") end
+    return glyph
+end
+
+to glyph_of(font, char):
+    glyph = find(font, char.code())
+    # Without a sign for what is missing, there is a gap.
+    if glyph is 0 and length of data_of(font, 0) is 0: return find(font, 32) end
+    return glyph
+end
+
+to far(font, char):
+    return word(font.hmtx, math.min(glyph_of(font, char), font.widths - 1) * 4) * 1000 / font.em
+end
+
+to kerning(font, a, b):
+    if font.kern is []: return 0 end
+    pair = glyph_of(font, a) * 65536 + glyph_of(font, b)
+    low = 0
+    high = word(font.kern, 10) - 1
+    while low <= high:
+        middle = math.floor((low + high) / 2)
+        here = long(font.kern, 18 + middle * 6)
+        if here is pair: return signed(font.kern, 22 + middle * 6) * 1000 / font.em end
+        if here < pair: low = middle + 1 else: high = middle - 1 end
+    end
+    return 0
+end
+
+# --- outlines ---
+
+to data_of(font, glyph):
+    if glyph >= font.glyphs: bad("a part of a letter is missing") end
+    start = 0
+    stop = 0
+    if word(font.head, 50) is 0:
+        start = word(font.loca, glyph * 2) * 2
+        stop = word(font.loca, glyph * 2 + 2) * 2
+    else:
+        start = long(font.loca, glyph * 4)
+        stop = long(font.loca, glyph * 4 + 4)
+    end
+    if start > stop or stop > length of font.glyf: bad("a letter lies outside of it") end
+    return font.glyf.slice(start, stop)
+end
+
+# Adds the contours of a glyph to `out`, as lists of points [x, y, is it on the line].
+# `m` places it: x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5].
+to collect(font, glyph, m, out, left):
+    data = data_of(font, glyph)
+    left.parts -= 1
+    if left.parts < 0: bad("a letter has too many parts") end
+    if length of data is 0: return none end
+    count = signed(data, 0)
+    if count < 0:
+        parts(font, data, m, out, left)
+        return none
+    end
+    if count is 0: return none end
+    total = word(data, 8 + count * 2) + 1
+    left.points -= total
+    if left.points < 0: bad("a letter has too many points") end
+    at = 12 + count * 2 + word(data, 10 + count * 2)
+    flags = []
+    while length of flags < total:
+        flag = byte(data, at)
+        flags.add(flag)
+        at += 1
+        if bit.band(flag, 8) > 0:
+            for each i from 1 to byte(data, at): flags.add(flag) end
+            at += 1
+        end
+    end
+    # First every x, then every y: one byte with its sign in the flag, two bytes, or no change.
+    sides = [[], []]
+    for each k from 0 to 1:
+        value = 0
+        for each i from 0 to total - 1:
+            same = bit.band(flags[i], 16 * (k + 1)) > 0
+            if bit.band(flags[i], 2 * (k + 1)) > 0:
+                if same: value += byte(data, at) else: value -= byte(data, at) end
+                at += 1
+            else if not same:
+                value += signed(data, at)
+                at += 2
+            end
+            sides[k].add(value)
+        end
+    end
+    first = 0
+    for each c from 0 to count - 1:
+        last = word(data, 10 + c * 2)
+        if last < first or last >= total: bad("the points of a letter are mixed up") end
+        contour = []
+        for each i from first to last:
+            x = sides[0][i] * m[0] + sides[1][i] * m[2] + m[4]
+            y = sides[0][i] * m[1] + sides[1][i] * m[3] + m[5]
+            if math.max(math.abs(x), math.abs(y)) > font.em * MOST_EMS: bad("a letter is far too large") end
+            contour.add([x, y, flags[i] % 2 is 1])
+        end
+        out.add(contour)
+        first = last + 1
+    end
+end
+
+# A letter that is made of other ones.
+to parts(font, data, m, out, left):
+    at = 10
+    more = true
+    while more:
+        flags = word(data, at)
+        glyph = word(data, at + 2)
+        at += 4
+        if bit.band(flags, 2) is 0: bad("a letter joins its parts in a way that is not known here") end
+        x = 0
+        y = 0
+        if bit.band(flags, 1) > 0:
+            x = signed(data, at)
+            y = signed(data, at + 2)
+            at += 4
+        else:
+            x = (byte(data, at) + 128) % 256 - 128
+            y = (byte(data, at + 1) + 128) % 256 - 128
+            at += 2
+        end
+        s = [1, 0, 0, 1]
+        places = []
+        if bit.band(flags, 8) > 0: places = [[0, 3]] end
+        if bit.band(flags, 64) > 0: places = [[0], [3]] end
+        if bit.band(flags, 128) > 0: places = [[0], [1], [2], [3]] end
+        for each list in places:
+            for each p in list: s[p] = signed(data, at) / 16384 end
+            at += 2
+        end
+        collect(font, glyph, [
+            s[0] * m[0] + s[1] * m[2], s[0] * m[1] + s[1] * m[3],
+            s[2] * m[0] + s[3] * m[2], s[2] * m[1] + s[3] * m[3],
+            x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]
+            ], out, left)
+        more = bit.band(flags, 32) > 0
+    end
+end
+
+# The contours with y down, in short lines that are never further than `fine` from their curve.
+to traced(font, char, size, right, fine):
+    found = []
+    collect(font, glyph_of(font, char), [1, 0, 0, 1, 0, 0], found, {points: MOST_POINTS, parts: MOST_PARTS})
+    k = size / font.em
+    out = []
+    for each contour in found:
+        n = length of contour
+        if n < 3: continue end
+        contour = contour.map(when(p): return [p[0] * k + right, -p[1] * k, p[2]] end)
+        # Between two points beside the line lies one on it, in the middle.
+        from = contour[n - 1]
+        if not from[2] and contour[0][2]: from = contour[0] end
+        if not from[2]: from = [(from[0] + contour[0][0]) / 2, (from[1] + contour[0][1]) / 2, true] end
+        line = [from[0], from[1]]
+        bend = none
+        for each i from 0 to n:
+            p = from
+            if i < n: p = contour[i] end
+            stop = p
+            if bend is not none and not p[2]: stop = [(bend[0] + p[0]) / 2, (bend[1] + p[1]) / 2] end
+            if bend is not none: curve(line, bend, stop, fine) else if p[2]: put(line, p[0], p[1]) end
+            bend = none
+            if not p[2]: bend = p end
+        end
+        if length of line > 2 and line[0] is line[-2] and line[1] is line[-1]:
+            line.pop()
+            line.pop()
+        end
+        out.add(line)
+    end
+    return out
+end
+
+to put(line, x, y):
+    if line[-2] is x and line[-1] is y: return none end
+    line.add(x)
+    line.add(y)
+end
+
+# A quadratic curve: n lines are off by at most |start - 2 * bend + stop| / 4 / n / n.
+to curve(line, bend, stop, fine):
+    x = line[-2]
+    y = line[-1]
+    a = x - 2 * bend[0] + stop[0]
+    b = y - 2 * bend[1] + stop[1]
+    n = math.max(1, math.ceil(math.sqrt(math.sqrt(a * a + b * b) / 4 / fine)))
+    for each i from 1 to n:
+        t = i / n
+        u = 1 - t
+        put(line, u * u * x + 2 * u * t * bend[0] + t * t * stop[0], u * u * y + 2 * u * t * bend[1] + t * t * stop[1])
+    end
+end
+
+# The contours of a letter in thousandths of its size, with y down and 0 at the baseline.
+to outline(font, char): return traced(font, char, 1000, 0, 0.5) end
+
+# --- pictures ---
+
+# A letter of `size` dots, moved right by `shift` quarters of a dot: how much of each dot it covers
+# (0 to 255), row by row. The picture begins `left` dots right of the pen and `up` above the baseline.
+to letter(font, char, size, shift):
+    lines = traced(font, char, size, shift / 4, 0.02)
+    if lines is []: return {wide: 0, high: 0, left: 0, up: 0, dots: []} end
+    x1 = lines[0][0]
+    x2 = x1
+    y1 = lines[0][1]
+    y2 = y1
+    for each line in lines:
+        for each i from 0 to length of line / 2 - 1:
+            x1 = math.min(x1, line[i * 2])
+            x2 = math.max(x2, line[i * 2])
+            y1 = math.min(y1, line[i * 2 + 1])
+            y2 = math.max(y2, line[i * 2 + 1])
+        end
+    end
+    left = math.floor(x1)
+    top = math.floor(y1)
+    wide = math.ceil(x2) - left
+    high = math.ceil(y2) - top
+    # Two more in each row, for what the last dot hands on.
+    row = wide + 2
+    sums = []
+    for each i from 1 to row * high: sums.add(0.0) end
+    for each line in lines:
+        n = length of line
+        for each i from 0 to n / 2 - 1:
+            k = (i * 2 + 2) % n
+            edge(sums, row, line[i * 2] - left, line[i * 2 + 1] - top, line[k] - left, line[k + 1] - top)
+        end
+    end
+    dots = []
+    for each y from 0 to high - 1:
+        sum = 0.0
+        for each x from 0 to wide - 1:
+            sum += sums[y * row + x]
+            # More than 1 where two contours lie over each other.
+            dots.add(math.floor(math.min(1.0, math.abs(sum)) * 255 + 0.5))
+        end
+    end
+    return {wide: wide, high: high, left: left, up: -top, dots: dots}
+end
+
+# Exact areas as in font-rs by Raph Levien: an edge adds to each dot what changes there from the
+# dot before it, and the sum along a row is how much is covered.
+to edge(sums, row, x1, y1, x2, y2):
+    if y1 is y2: return none end
+    way = 1.0
+    if y1 > y2:
+        way = -1.0
+        t = x1
+        x1 = x2
+        x2 = t
+        t = y1
+        y1 = y2
+        y2 = t
+    end
+    slope = (x2 - x1) / (y2 - y1)
+    for each y from math.floor(y1) to math.ceil(y2) - 1:
+        top = math.max(y, y1)
+        low = math.min(y + 1, y2)
+        a = x1 + (top - y1) * slope
+        b = x1 + (low - y1) * slope
+        if a > b:
+            t = a
+            a = b
+            b = t
+        end
+        # Rounding may lead a hair out of the picture.
+        a = math.max(a, 0.0)
+        b = math.max(a, b)
+        tall = (low - top) * way
+        first = math.floor(a)
+        last = math.floor(b)
+        for each x from first to last:
+            begin = math.max(a, x)
+            stop = math.min(b, x + 1)
+            part = tall
+            if last > first: part = tall * (stop - begin) / (b - a) end
+            right = part * ((begin + stop) / 2 - x)
+            sums[y * row + x] += part - right
+            sums[y * row + x + 1] += right
+        end
+    end
+end
+
+# --- tests ---
+
+# Reads all kinds of letters, and tells whether that went well.
+to tried(bytes):
+    try:
+        font = open(bytes)
+        for each c in ["A", "Ä", "g", "あ", "8", " "]:
+            letter(font, c, 20, 1)
+            outline(font, c)
+            kerning(font, c, "V")
+        end
+        return true
+    catch error:
+        assert text(error).contains("This font cannot be read: ")
+        return false
+    end
+end
+
+test "the widths are those that were measured":
+    for each name in fonts.FONTS:
+        font = named(name)
+        seen = 0
+        for each i from 0 to 190:
+            code = i + 32
+            if i > 94: code = i + 65 end
+            # Where a font lacks a letter, another font was measured.
+            if find(font, code) is 0: continue end
+            seen += 1
+            assert math.abs(far(font, bit.chr(code)) - metrics.WIDTHS[name][i]) <= 1
+        end
+        assert seen is at least 41
+    end
+end
+
+test "kerning, and letters that a font lacks":
+    font = named("plain")
+    assert kerning(font, "A", "V") < 0
+    assert kerning(font, "H", "H") is 0
+    assert kerning(named("name"), "A", "V") is 0
+    assert letter(font, " ", 20, 0) is {wide: 0, high: 0, left: 0, up: 0, dots: []}
+    assert far(font, "あ") is far(font, " ")
+end
+
+test "a letter covers as much as its outline":
+    font = named("title")
+    for each char in ["B", "8", "é", "@"]:
+        area = 0
+        for each line in outline(font, char):
+            n = length of line
+            for each i from 0 to n / 2 - 1:
+                k = (i * 2 + 2) % n
+                area += (line[i * 2] * line[k + 1] - line[k] * line[i * 2 + 1]) / 2
+            end
+        end
+        for each shift from 0 to 3:
+            sum = 0
+            for each d in letter(font, char, 100, shift).dots: sum += d end
+            assert math.abs(sum / 255 - math.abs(area) / 100) < 5
+        end
+    end
+end
+
+test "a damaged font is refused, or read without harm":
+    good = decoded(fonts.FONTS.plain)
+    assert tried(good)
+    random.seed(7)
+    for each i from 1 to 200:
+        bytes = good.slice(0)
+        place = random.int(0, length of bytes - 1)
+        # Half of them where the tables say what is where.
+        if i % 2 is 0: place = random.int(0, 1500) end
+        bytes[place] = random.int(0, 255)
+        tried(bytes)
+    end
+    for each size in [0, 3, 11, 12, 100, 500, 2000, 9000, 15000]: assert not tried(good.slice(0, size)) end
+end

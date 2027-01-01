@@ -1,0 +1,172 @@
+# A frame (ui.kv) as the graphics card takes it: one list of whole numbers, 24 for each shape.
+# It draws them one after the other. What a shape looks like says paint.kv; PIECE has to come
+# out the same.
+use math
+use "./paint.kv"
+use "./letters.kv"
+
+const NUMBERS = 24
+# Places and lengths are in sixteenths of a dot.
+const FINE = 16
+
+const BOX = 0
+const LETTER = 1
+const LINE = 2
+const CORNERS = 3
+const FRAME_ONLY = 4
+
+# shortcut: written in the language of the driver, until KGP translates them from Kravo (L11)
+const POINTS = "#version 300 es
+precision highp float;
+uniform ivec2 u_screen;
+layout(location = 0) in vec4 a_at;
+layout(location = 1) in vec4 a_form;
+layout(location = 2) in vec4 a_part;
+layout(location = 3) in vec4 a_color;
+layout(location = 4) in vec4 a_clip;
+layout(location = 5) in vec4 a_edge;
+out vec2 v_at, v_dot, v_part;
+flat out vec4 v_size, v_form, v_clip, v_edge;
+out vec4 v_fill;
+flat out vec4 v_line;
+flat out float v_kind;
+vec3 color(float n) \{ return vec3(floor(n / 65536.), mod(floor(n / 256.), 256.), mod(n, 256.)) / 255.; \}
+void main() \{
+  vec2 corner = vec2(ivec2(0x1A, 0x34) >> gl_VertexID & 1);
+  v_kind = floor(a_color.w / 256.);
+  float there = mod(a_color.w, 256.) / 255.;
+  v_form = a_form / 16.; v_clip = a_clip / 16.; v_edge = vec4(a_edge.xy / 16., a_edge.z / 65536., 0);
+  v_fill = vec4(color(a_color.x), there); v_line = vec4(color(a_color.y), there);
+  v_size = a_at / 16.; v_part = vec2(0);
+  if (v_kind == 3.) \{
+    int i = gl_VertexID;
+    v_dot = (i == 0 ? a_at.xy : i == 1 ? a_at.zw : a_form.xy) / 16.;
+    v_fill.rgb = color(i == 0 ? a_color.x : i == 1 ? a_color.y : a_color.z);
+    v_at = v_dot;
+  \} else if (v_kind == 2.) \{
+    vec2 a = v_size.xy, way = v_size.zw - a;
+    float far = length(way), half_ = max(v_form.x, v_form.y) / 2. + 1.;
+    vec2 along = far > 0. ? way / far : vec2(1, 0), side = vec2(-along.y, along.x);
+    v_at = vec2(mix(-half_, far + half_, corner.x), mix(-half_, half_, corner.y));
+    v_dot = a + along * v_at.x + side * v_at.y;
+    v_size = vec4(0, 0, far, 0);
+  \} else \{
+    vec2 more = vec2(v_kind == 1. ? 0. : 1.);
+    v_at = mix(-more, v_size.zw + more, corner);
+    v_dot = v_size.xy + v_at;
+    v_part = a_part.xy + v_at;
+  \}
+  gl_Position = vec4(v_dot / vec2(u_screen) * vec2(2, -2) + vec2(-1, 1), 0, 1);
+\}"
+
+const PIECE = "#version 300 es
+precision highp float;
+uniform sampler2D u_letters;
+in vec2 v_at, v_dot, v_part;
+flat in vec4 v_size, v_form, v_clip, v_edge;
+in vec4 v_fill;
+flat in vec4 v_line;
+flat in float v_kind;
+out vec4 color;
+float part(float far) \{ return clamp(far + .5, 0., 1.); \}
+float inside(vec2 p, vec2 size) \{
+  if (v_form.z > 0.) \{
+    vec2 q = abs(p - size * .5) - size * .5 + v_form.z;
+    return v_form.z - length(max(q, 0.)) - min(max(q.x, q.y), 0.);
+  \}
+  float left = (p.x - v_form.x * (1. - p.y / size.y)) * size.y / length(vec2(size.y, v_form.x));
+  float right = (size.x - v_form.y * p.y / size.y - p.x) * size.y / length(vec2(size.y, v_form.y));
+  return min(min(left, right), min(p.y, size.y - p.y));
+\}
+void main() \{
+  vec4 c = v_fill;
+  float there = 1.;
+  if (v_kind == 1.) \{
+    there = texture(u_letters, v_part / vec2(textureSize(u_letters, 0))).r;
+  \} else if (v_kind == 2.) \{
+    float t = clamp(v_at.x / max(v_size.z, .001), 0., 1.);
+    there = part(mix(v_form.x, v_form.y, t) / 2. - length(vec2(v_at.x - clamp(v_at.x, 0., v_size.z), v_at.y)));
+    c = mix(v_fill, v_line, t);
+  \} else if (v_kind != 3.) \{
+    float d = inside(v_at, v_size.zw), within = v_form.w > 0. ? part(d - v_form.w) : 1.;
+    there = part(d);
+    if (v_kind == 4.) \{ c = v_line; there *= 1. - within; \} else c = mix(v_line, c, within);
+  \}
+  there *= part(v_dot.x - v_clip.x) * part(v_dot.y - v_clip.y) * part(v_clip.z - v_dot.x) * part(v_clip.w - v_dot.y);
+  float q = v_dot.x + v_dot.y * v_edge.z, k = 1. / sqrt(1. + v_edge.z * v_edge.z);
+  there *= part((q - v_edge.x) * k) * part((v_edge.y - q) * k);
+  float alpha = c.a * there;
+  color = vec4(c.rgb * alpha, alpha);
+\}"
+
+to one(text): 
+    c = paint.rgb(text)
+    return c[0] * 65536 + c[1] * 256 + c[2]
+end
+
+# The ground, and then everything in the frame.
+to shapes(frame, page, shelf):
+    out = []
+    s = page.sharp * FINE
+    fine = when(n): return math.round(n * s) end
+    clips = paint.windows(frame.groups).map(when(w):
+        list = w.box.map(fine)
+        for each e in w.edge: list.add(fine(e)) end
+        list.add(math.round(page.lean * 65536))
+        list.add(0)
+        return list
+    end)
+    # Twelve numbers of the shape, its three colors, its kind and how much of it is there.
+    add = when(list, g, kind, dim):
+        for each n in list: out.add(n) end
+        out.add(kind * 256 + math.round(255 * paint.part_of(dim)))
+        for each n in clips[g]: out.add(n) end
+    end
+    ground = one(page.ground)
+    add([0, 0, page.wide * FINE, page.high * FINE, 0, 0, 0, 0, 0, 0, 0, 0, ground, 0, 0], 0, BOX, 1)
+    for each item in frame.items:
+        dim = item.get("dim", 1)
+        if item.k is "box" or item.k is "picture":
+            b = item.box
+            if b[2] <= 0 or b[3] <= 0: continue end
+            kind = BOX
+            fill = 0
+            thick = 0
+            line = 0
+            if item.fill is not none: fill = one(item.fill) else: kind = FRAME_ONLY end
+            if item.has("border"):
+                thick = fine(item.border[0])
+                line = one(item.border[1])
+            end
+            if kind is BOX or thick > 0:
+                add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], item.g, kind, dim)
+            end
+        else if item.k is "text":
+            color = one(item.color)
+            set = letters.set_out(shelf, item, page.sharp)
+            for each i from 0 to length of set / 3 - 1:
+                l = set[i * 3]
+                add([set[i * 3 + 1] * FINE, set[i * 3 + 2] * FINE, l.wide * FINE, l.high * FINE, 0, 0, 0, 0, l.x, l.y, 0, 0, color, 0, 0], item.g, LETTER, dim)
+            end
+        else if item.k is "line":
+            for each p in paint.pieces(item):
+                add([fine(p[0]), fine(p[1]), fine(p[2]), fine(p[3]), fine(p[4] * 2), fine(p[5] * 2), 0, 0, 0, 0, 0, 0, whole(p[6]), whole(p[7]), 0], item.g, LINE, dim)
+            end
+        else if item.k is "mesh":
+            p = item.points
+            if item.has("to"): p = paint.mixed(p, item.to, item.part) end
+            colors = item.colors.map(one)
+            c = item.corners
+            # shortcut: their edges are hard, until the card draws four samples for each dot (K5)
+            for each t from 0 to length of c / 3 - 1:
+                a = c[t * 3]
+                b = c[t * 3 + 1]
+                d = c[t * 3 + 2]
+                add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, colors[a], colors[b], colors[d]], item.g, CORNERS, dim)
+            end
+        end
+    end
+    return out
+end
+
+to whole(c): return math.round(c[0]) * 65536 + math.round(c[1]) * 256 + math.round(c[2]) end

@@ -1,0 +1,11 @@
+name = "kgp-first"
+version = "0.1.0"
+entry = "main.kv"
+
+[android]
+id = "app.kgp.first"
+title = "KGP"
+icon_background = "#160d11"
+background = "#160d11"
+background_dark = "#160d11"
+pages = "none"

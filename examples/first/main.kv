@@ -1,0 +1,248 @@
+# The first app that is drawn by Kravo alone. Lines fly in, wave, and become the menu.
+#   apk build examples/first --key KEY --kravo kravo -o KGP.apk
+use math
+use "../../ui.kv"
+use "../../motion.kv"
+use "../../surface.kv"
+
+const DARK = {ground: "#160d11", ink: "#f5e9ec", quiet: "#b89aa4", raised: "#27161e"}
+const LIGHT = {ground: "#f5e9ec", ink: "#160d11", quiet: "#6a4150", raised: "#e9d5db"}
+const NOW = "#f0586c"
+const TITLE = "KRAVO"
+const BUTTONS = ["Play again", "Light and dark", "Make waves", "Stop the clock"]
+const TUBES = [["#f0586c", "#f5a3ae"], ["#7a4356", "#f0586c"], ["#f5e9ec", "#a8808c"], ["#f0586c", "#7a4356"]]
+const PARTS = 28                        # pieces of one line
+const HIGH = 62                         # of a button
+const DONE = 2600                       # the intro is over, in milliseconds
+
+model App:
+    wide = 400
+    high = 800
+    begun = 0
+    light = 0                           # from 0, dark, to 1
+    spring = none
+    last = 0
+    presses = none                      # of each button, a spring
+    shaken = [-9999, -9999, -9999, -9999]
+    down = -1
+    trail = []                          # [x, y, time] of the finger
+    clock = false
+    taps = []
+    counted = 0                         # pictures since `since`
+    since = 0
+    work = 0
+    words = "Touch and draw anywhere"
+end
+
+to start(app, page, time):
+    app.wide = page.wide / page.sharp
+    app.high = page.high / page.sharp
+    ui.SCREEN.wide = app.wide
+    ui.SCREEN.high = app.high
+    if app.spring is none:
+        app.spring = motion.Spring()
+        app.presses = BUTTONS.map(when(b): return motion.Spring(0, 0, 0, 500, 16) end)
+        app.begun = time
+    end
+    app.last = time
+end
+
+to middle_of(app, i): return app.high * 0.5 + i * (HIGH + 14) end
+
+# A line on its flight: from the left bottom to the right top, waving.
+to flight(app, i, t):
+    out = []
+    for each k from 0 to PARTS:
+        s = k / PARTS
+        swing = motion.at(t, 350, 500) * (26 + i * 9)
+        out.add(-50 + s * (app.wide + 100))
+        out.add(app.high * (0.24 + 0.17 * i) + (0.5 - s) * app.wide * 0.55 + math.sin(s * 7 + t * 0.006 + i * 1.3) * swing)
+    end
+    return out
+end
+
+# The same line as a button. A press shakes it like a string.
+to button(app, i, time):
+    out = []
+    left = 28 + HIGH / 2
+    far = app.wide - 2 * left
+    since = time - app.shaken[i]
+    shake = math.exp(-since / 260) * 15
+    if since > 2200: shake = 0 end
+    for each k from 0 to PARTS:
+        s = k / PARTS
+        out.add(left + s * far)
+        out.add(middle_of(app, i) + math.sin(s * math.PI * 3 + i) * math.sin(since * 0.022) * shake * math.sin(s * math.PI))
+    end
+    return out
+end
+
+to picture(app, time):
+    t = time - app.begun
+    steps = time - app.last
+    app.last = time
+    app.spring.pass(steps)
+    for each p in app.presses: p.pass(steps) end
+    l = app.spring.value
+    ground = motion.color(DARK.ground, LIGHT.ground, l)
+    ink = motion.color(DARK.ink, LIGHT.ink, l)
+    quiet = motion.color(DARK.quiet, LIGHT.quiet, l)
+    raised = motion.color(DARK.raised, LIGHT.raised, l)
+
+    kids = []
+    size = math.min(92, (app.wide - 56) / ui.width_of(TITLE, "name", 1))
+    top = app.high * 0.2
+    far = letters_of(TITLE).map(when(c): return ui.width_of(c, "name", size) end)
+    x = (app.wide - total(far)) / 2
+    i = 0
+    for each c in TITLE:
+        come = motion.at(t, 1500 + i * 70, 620, "bounce")
+        kids.add(ui.div().absolute(x - 30, top).width(far[i] + 60).height(size).mask(false, false).children([
+            ui.text(c).font("name").size(size).color(ink).absolute(30, 0).width(far[i] + 20).move(0, (1 - come) * size * 1.1)
+        ]))
+        x += far[i]
+        i += 1
+    end
+    told = motion.at(t, 2100, 500)
+    kids.add(ui.text("Every dot of this is drawn by Kravo").size(16).color(quiet).centered().absolute(0, top + size + 14, 0).move(0, (1 - told) * 14).fade(told))
+    i = 0
+    for each words in BUTTONS:
+        shown = motion.at(t, 1750 + i * 90, 400)
+        if i is 3 and app.clock: words = "Let it stand still" end
+        color = ui.pick(i is 0, "#160d11", ink)
+        n = i
+        kids.add(ui.div().absolute(28, middle_of(app, i) - HIGH / 2, 28).height(HIGH).items("middle").justify("middle").key("{i}").label(words).on_press(pressed(app, n)).children([
+            ui.text(words).font("strong").size(19).color(color).fade(shown).move((1 - shown) * 24, 0)
+        ]))
+        i += 1
+    end
+    kids.add(ui.text(app.words).size(14).color(quiet).centered().absolute(0, none, 0, 26).fade(told))
+    if app.clock: kids.add(hand(app, time, quiet)) end
+    f = ui.frame(ui.div().children(kids))
+    app.taps = f.taps
+
+    # The lines lie below the words.
+    lines = []
+    for each i from 0 to 3:
+        become = motion.at(t, 1050 + i * 110, 750, "soft")
+        push = app.presses[i].value
+        points = motion.morph(flight(app, i, t), button(app, i, time), become)
+        end_ = ui.pick(i is 0, NOW, raised)
+        lines.add({k: "line", g: 0, points: points, width: motion.between(12 + i * 5, HIGH - push * 12, become), part: motion.at(t, i * 90, 620, "snap"), span: [0, 1], colors: [motion.color(TUBES[i][0], end_, become), motion.color(TUBES[i][1], end_, become)]})
+    end
+    lines.add(ring(app, t, ground))
+    fresh = app.trail.filter(when(p): return time - p[2] < 420 end)
+    app.trail = fresh
+    for each k from 1 to length of fresh - 1:
+        a = fresh[k - 1]
+        b = fresh[k]
+        left = 1 - (time - b[2]) / 420
+        lines.add({k: "line", g: 0, points: [a[0], a[1], b[0], b[1]], width: 4 + 20 * left, colors: [motion.color(ground, NOW, left), motion.color(ground, NOW, left)]})
+    end
+    shown_ = lines.filter(when(one): return one is not none end)
+    for each one in f.items: shown_.add(one) end
+    f.items = shown_
+    f.groups[0].last = length of f.items
+
+    still = app.spring.still() and fresh is empty and t > DONE + 300 and not app.clock
+    for each p in app.presses: still = still and p.still() end
+    for each s in app.shaken: still = still and time - s > 2200 end
+    return {frame: f, ground: ground, moving: not still}
+end
+
+to total(list):
+    n = 0
+    for each v in list: n += v end
+    return n
+end
+
+to letters_of(words):
+    out = []
+    for each c in words: out.add(c) end
+    return out
+end
+
+to pressed(app, i): return when(): press(app, i) end end
+
+to press(app, i):
+    app.shaken[i] = app.last
+    if i is 0: app.begun = app.last end
+    if i is 1: app.spring.go(1 - app.spring.goal) end
+    if i is 2: app.shaken = [0, 60, 120, 180].map(when(w): return app.last + w end) end
+    if i is 3: app.clock = not app.clock end
+end
+
+# A ring that turns from a square into a circle and flies away behind the title.
+to ring(app, t, ground):
+    part = motion.at(t, 250, 900, "soft")
+    gone = motion.at(t, 1150, 700, "in")
+    if t < 100 or gone is 1: return none end
+    r = 30 + motion.at(t, 100, 700, "snap") * 74 + gone * app.high
+    out = {k: "mesh", g: 0, points: [], colors: [], corners: [], dim: 1 - gone}
+    for each i from 0 to 63:
+        a = i * math.PI / 32
+        flat = math.max(math.abs(math.cos(a)), math.abs(math.sin(a)))
+        turn = a + t * 0.0022
+        for each half in [0.62, 1]:
+            far = r * half * motion.between(1 / flat, 1, part)
+            out.points.add(app.wide / 2 + math.cos(turn) * far)
+            out.points.add(app.high * 0.3 + math.sin(turn) * far)
+        end
+        out.colors.add(NOW)
+        out.colors.add("#7a4356")
+        for each k in [0, 1, 2, 1, 2, 3]: out.corners.add((i * 2 + k) % 128) end
+    end
+    return out
+end
+
+# Something that never stands still, to see how evenly the pictures come.
+to hand(app, time, color):
+    x = app.wide / 2 + math.sin(time * 0.002) * (app.wide / 2 - 40)
+    return ui.div().absolute(x - 7, app.high - 76).width(14).height(14).round(7).bg(NOW)
+end
+
+to touch(app, what, x, y, time):
+    if what is 0:
+        app.down = -1
+        for each tap in app.taps:
+            b = tap.box
+            if x >= b[0] and y >= b[1] and x < b[0] + b[2] and y < b[1] + b[3] and time - app.begun > 1900: app.down = num(tap.id) end
+        end
+        if time - app.begun < DONE and app.down is -1: app.begun = time - DONE end
+        if app.down >= 0: app.presses[app.down].go(1) end
+    end
+    if what is 2 or what is 0: app.trail.add([x, y, time]) end
+    if (what is 1 or what is 3) and app.down >= 0:
+        app.presses[app.down].go(0)
+        if what is 1: press(app, app.down) end
+        app.down = -1
+    end
+end
+
+# How fast it is stands below, new after each second of movement.
+to measured(app, time, work):
+    p = picture(app, time)
+    app.work += work
+    app.counted += 1
+    if time - app.since > 1000:
+        if app.counted > 20 and time - app.since < 1500:
+            app.words = "{math.round(app.counted * 1000 / (time - app.since))} pictures a second, {math.round(app.work / app.counted * 100) / 100} ms of work for each"
+        end
+        app.since = time
+        app.counted = 0
+        app.work = 0
+    end
+    return p
+end
+
+to main():
+    app = App()
+    surface.run({
+        size: when(page, dark, time): start(app, page, time) end,
+        touch: when(what, x, y, time): touch(app, what, x, y, time) end,
+        draw: when(time, work): return measured(app, time, work) end,
+        back: when(): return true end
+    })
+end
+
+main()

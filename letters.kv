@@ -1,0 +1,59 @@
+# All letters that are on the screen stand once in one picture, which the graphics card keeps.
+use math
+use "./font.kv"
+
+const SIDE = 1024
+
+to shelf(): return {fonts: {}, known: {}, x: 0, y: 0, row: 0, fresh: [], full: false} end
+
+# One letter in dots: where it stands in the picture, and where from the pen it belongs.
+to letter(shelf, name, size, c, shift):
+    id = "{name} {size} {c} {shift}"
+    if shelf.known.has(id): return shelf.known[id] end
+    if not shelf.fonts.has(name): shelf.fonts[name] = font.named(name) end
+    l = font.letter(shelf.fonts[name], c, size, shift)
+    # One dot of room, so that no letter shines into the next.
+    if shelf.x + l.wide + 1 > SIDE:
+        shelf.x = 0
+        shelf.y += shelf.row
+        shelf.row = 0
+    end
+    if shelf.y + l.high + 1 > SIDE:
+        # shortcut: no room left means that all begins anew with the next picture, until an app
+        # shows more letters at once than fit
+        shelf.full = true
+        return {wide: 0, high: 0, left: 0, up: 0, dots: [], x: 0, y: 0}
+    end
+    l.x = shelf.x
+    l.y = shelf.y
+    shelf.x += l.wide + 1
+    shelf.row = math.max(shelf.row, l.high + 1)
+    shelf.known[id] = l
+    if l.wide > 0 and l.high > 0: shelf.fresh.add(l) end
+    return l
+end
+
+to clear(shelf):
+    for each k in ["x", "y", "row"]: shelf[k] = 0 end
+    shelf.known = {}
+    shelf.fresh = []
+    shelf.full = false
+end
+
+# The letters of a text: [letter, x, y, ...], the last two its left top corner in whole dots.
+to set_out(shelf, item, sharp):
+    out = []
+    low = math.round(item.y * sharp)
+    x = item.x * sharp
+    for each c in item.words:
+        whole = math.floor(x)
+        l = letter(shelf, item.font, item.size * sharp, c, math.floor((x - whole) * 4))
+        if l.wide > 0:
+            out.add(l)
+            out.add(whole + l.left)
+            out.add(low - l.up)
+        end
+        x += font.far(shelf.fonts[item.font], c) * item.size * sharp / 1000 + item.space * sharp
+    end
+    return out
+end

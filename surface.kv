@@ -1,0 +1,82 @@
+# Runs an app on the phone: hears of the finger and answers with pictures. The other side is
+# the Surface in android/host/host.kv of Kravo, where the lines between them are described.
+#
+#   surface.run({
+#       size: when(page, dark, time): ... end,         the sheet (paint.sheet); also when it turns
+#       touch: when(what, x, y, time): ... end,        0 down, 1 up, 2 moves, 3 taken away
+#       draw: when(time, work): return {frame, ground, moving} end,      `work`: what the last one took
+#       back: when(): return true end                  true leaves the app
+#   })
+#
+# Times are in milliseconds, places in points. While `moving` is true the next picture is asked
+# for as soon as the last one stands. Else nothing runs until something happens.
+use sys
+use json
+use math
+use "./gpu.kv"
+use "./paint.kv"
+use "./letters.kv"
+use "./wire.kv"
+
+to run(app):
+    now = {page: none, shelf: letters.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0}
+    while true:
+        line = sys.read_line()
+        if line is none: return none end
+        m = json.parse(line)
+        match m[0]:
+            "size" -> begin(app, now, m)
+            "touch" -> touch(app, now, m)
+            "tick" -> tick(now, m)
+            "back" -> back(app, now)
+            default -> none
+        end
+        if now.page is not none and not now.waiting and (now.changed or now.moving): show_(app, now) end
+    end
+end
+
+to begin(app, now, m):
+    now.time = m[5]
+    sharp = m[3] / 160
+    now.page = paint.sheet(m[1] / sharp, m[2] / sharp, sharp, "#000000", 0.4663)
+    # The picture of the letters is a new one over there.
+    letters.clear(now.shelf)
+    now.waiting = false
+    now.changed = true
+    print "gpu {json.stringify(["start", gpu.POINTS, gpu.PIECE, letters.SIDE])}"
+    app.size(now.page, math.floor(m[4] / 16) % 4 is 2, now.time)
+end
+
+to touch(app, now, m):
+    now.time = m[4]
+    now.changed = true
+    app.touch(m[1], m[2] / now.page.sharp, m[3] / now.page.sharp, now.time)
+end
+
+to tick(now, m):
+    now.time = m[1]
+    now.waiting = false
+end
+
+to back(app, now):
+    now.changed = true
+    if app.back(): print "gpu [\"leave\"]" end
+end
+
+to show_(app, now):
+    begun = sys.monotonic_ms()
+    p = app.draw(now.time, now.work)
+    now.moving = p.moving
+    now.changed = false
+    now.page.ground = p.ground
+    list = gpu.shapes(p.frame, now.page, now.shelf)
+    if now.shelf.full:
+        letters.clear(now.shelf)
+        list = gpu.shapes(p.frame, now.page, now.shelf)
+    end
+    for each l in now.shelf.fresh: print "gpu [\"letters\",{l.x},{l.y},{l.wide},{l.high},\"{wire.bytes(l.dots)}\"]" end
+    now.shelf.fresh = []
+    print "gpu [\"draw\",{length of list / gpu.NUMBERS},\"{wire.numbers(list)}\"]"
+    now.waiting = true
+    now.work = sys.monotonic_ms() - begun
+end

@@ -2,6 +2,7 @@
 # every shape looks; painters on a graphics card have to come out the same.
 # A frame stands still here: what moves is at its end.
 use math
+use "./letters.kv"
 
 const FREE = 1000000
 
@@ -133,8 +134,9 @@ to box(page, w, item, dim):
     end)
 end
 
-# A line of short pieces with round ends.
-to stroke(page, w, item, dim):
+# The pieces of a line: from and to as x, y, x, y, half of the thickness at both ends, and the
+# color at both ends.
+to pieces(item):
     p = item.points
     n = length of p / 2 - 1
     colors = item.colors.map(rgb)
@@ -151,27 +153,48 @@ to stroke(page, w, item, dim):
         # A pen that is pressed: thin, thick, thin.
         return (item.width[0] + (item.width[1] - item.width[0]) * math.sin(math.PI * math.min(1, math.pow(t, 0.7)))) / 2
     end
-    s = page.sharp
+    out = []
     for each i from 0 to math.ceil(there_is) - 1:
         f = math.min(1, there_is - i)
-        ax = p[i * 2]
-        ay = p[i * 2 + 1]
-        dx = (p[i * 2 + 2] - ax) * f
-        dy = (p[i * 2 + 3] - ay) * f
+        x = p[i * 2]
+        y = p[i * 2 + 1]
+        out.add([x, y, x + (p[i * 2 + 2] - x) * f, y + (p[i * 2 + 3] - y) * f, half_at(i / n), half_at((i + f) / n), color_at(i / n), color_at((i + f) / n)])
+    end
+    return out
+end
+
+# A line of short pieces with round ends.
+to stroke(page, w, item, dim):
+    for each p in pieces(item):
+        half = math.max(p[4], p[5])
+        dx = p[2] - p[0]
+        dy = p[3] - p[1]
         far = math.max(0.000001, dx * dx + dy * dy)
-        # Half of the thickness at both ends of this piece.
-        from_half = half_at(i / n)
-        to_half = half_at((i + f) / n)
-        half = math.max(from_half, to_half)
-        one = color_at(i / n)
-        two = color_at((i + f) / n)
-        each_dot(page, w, math.min(ax, ax + dx) - half, math.min(ay, ay + dy) - half, math.max(ax, ax + dx) + half, math.max(ay, ay + dy) + half, when(at, x, y, there):
-            t = part_of(((x - ax) * dx + (y - ay) * dy) / far)
-            a = x - ax - dx * t
-            b = y - ay - dy * t
-            there *= part_of((from_half + (to_half - from_half) * t - math.sqrt(a * a + b * b)) * s + 0.5) * dim
-            if there > 0: lay(page, at, [0, 1, 2].map(when(k): return one[k] + (two[k] - one[k]) * t end), there) end
+        each_dot(page, w, math.min(p[0], p[2]) - half, math.min(p[1], p[3]) - half, math.max(p[0], p[2]) + half, math.max(p[1], p[3]) + half, when(at, x, y, there):
+            t = part_of(((x - p[0]) * dx + (y - p[1]) * dy) / far)
+            a = x - p[0] - dx * t
+            b = y - p[1] - dy * t
+            there *= part_of((p[4] + (p[5] - p[4]) * t - math.sqrt(a * a + b * b)) * page.sharp + 0.5) * dim
+            if there > 0: lay(page, at, [0, 1, 2].map(when(k): return p[6][k] + (p[7][k] - p[6][k]) * t end), there) end
         end)
+    end
+end
+
+to words(page, w, item, dim, shelf):
+    set = letters.set_out(shelf, item, page.sharp)
+    color = rgb(item.color)
+    for each i from 0 to length of set / 3 - 1:
+        l = set[i * 3]
+        left = set[i * 3 + 1]
+        top = set[i * 3 + 2]
+        for each y from math.max(0, -top) to math.min(l.high, page.high - top) - 1:
+            for each x from math.max(0, -left) to math.min(l.wide, page.wide - left) - 1:
+                there = l.dots[y * l.wide + x]
+                if there > 0:
+                    lay(page, (top + y) * page.wide + left + x, color, there / 255 * dim * seen(page, w, (left + x + 0.5) / page.sharp, (top + y + 0.5) / page.sharp))
+                end
+            end
+        end
     end
 end
 
@@ -237,10 +260,15 @@ to most(list): return math.max(list[0], math.max(list[1], list[2])) end
 
 # --- a whole frame ---
 
-# `wide` and `high` in points. Gives the dots, `wide * sharp` in a row.
-to paint(frame, wide, high, sharp, ground, lean):
-    c = rgb(ground)
-    page = {wide: math.round(wide * sharp), high: math.round(high * sharp), sharp: sharp, lean: lean, dots: []}
+# What is drawn on: `wide` and `high` in points, and how many dots each of them has.
+to sheet(wide, high, sharp, ground, lean):
+    return {wide: math.round(wide * sharp), high: math.round(high * sharp), sharp: sharp, ground: ground, lean: lean, dots: []}
+end
+
+# Gives the dots, `page.wide` in a row.
+to paint(frame, page, shelf):
+    c = rgb(page.ground)
+    page.dots = []
     repeat page.wide * page.high times: page.dots.add(c[0] * 65536 + c[1] * 256 + c[2]) end
     seen_of = windows(frame.groups)
     for each item in frame.items:
@@ -250,6 +278,7 @@ to paint(frame, wide, high, sharp, ground, lean):
             "box" -> box(page, w, item, dim)
             "line" -> stroke(page, w, item, dim)
             "mesh" -> mesh(page, w, item, dim)
+            "text" -> words(page, w, item, dim, shelf)
             # shortcut: a picture is its color until there are readers for its files (K13, K15)
             "picture" -> picture(page, w, item, dim)
             default -> none

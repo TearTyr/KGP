@@ -45,6 +45,10 @@ jobs:
 
   # The first app, on a phone of Android's own: it has to draw, and to hear a finger.
   phone:
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [swiftshader_indirect, swangle_indirect, lavapipe]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -66,6 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           bash kravo/scripts/build.sh
+          python3 examples/probe/patch.py kravo && (cd kravo && ./kravo run --allow-fs android/pack.kv)
           (cd kravo && ./kravo build android/apk.kv -o apk --allow-fs --allow-run)
           ./kravo/apk key "$RUNNER_TEMP/kgp.key"
           ./kravo/apk build examples/first --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o KGP.apk
@@ -85,7 +90,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
-            -no-metrics -gpu swiftshader_indirect -memory 4096 > emulator.txt 2>&1 &
+            -no-metrics -gpu ${{ matrix.gpu }} -memory 4096 > emulator.txt 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -50 emulator.txt; exit 1; }
@@ -98,7 +103,8 @@ jobs:
           adb shell am start -W -n app.kgp.probe/kravo.Screen
           sleep 20
           echo "PROBE"
-          adb logcat -d -v brief -s kravo | head -40
+          adb logcat -d -v brief -s kravo | head -60
+          grep -iE "renderer|gpu|vulkan|gles" emulator.txt | head -20 || true
           adb uninstall app.kgp.probe
           adb install KGP.apk
           adb logcat -c
@@ -106,7 +112,7 @@ jobs:
           density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
           # Windows of the slow machine itself lie above the app now and then.
           look() {
-            for i in $(seq 15); do
+            for i in $(seq 6); do
               sleep 3
               adb shell rm -f /data/local/tmp/s.xml
               adb shell uiautomator dump /data/local/tmp/s.xml > /dev/null 2>&1 || true
@@ -149,7 +155,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: phone
+          name: phone-${{ matrix.gpu }}
           path: |
             KGP.apk
             screen/

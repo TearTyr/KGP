@@ -597,8 +597,14 @@ It gives plain items for `ui.art`, so a scene can lie in any page, and the card 
 | How often each dot is painted on the way | 9 to 10 times | 3 to 5 times |
 | and at rest, while the ground drifts | 4.9 times | 2.2 times |
 
-The last two rows come from leaving out what nobody can see: everything under a ground that covers the glass, which on the way was the whole page before, and the same ground painted again over itself. On Android's emulated phone, which paints with its processor, one switch took 936 ms of work before and 563 ms with the kept shapes alone; that machine was also slower at everything else in the first run, by about a third, so part of the difference is not ours.
+The last two rows come from leaving out what nobody can see: everything under a ground that covers the glass, which on the way was the whole page before, and the same ground painted again over itself. On Android's emulated phone, which paints with its processor, one switch took 936 ms of work before and 563 ms with the kept shapes alone; that machine was also slower at everything else in the first run, by about a third, so part of the difference is not ours. Painting less changed nothing there that can be measured: 571 ms (the released app in the same runs: 1866, then 1777 ms). Whether it helps, a phone has to show.
 
 What comes out was compared with the way before: pages at rest are the same, apart from the JPEG they were kept in. Words keep to whole dots downward too now, which moved one list in `tests/moments.png` by one dot. This needs the Kravo whose host takes the new `draw`. **Not done:** a page in which a line grows is still worked out in full for each picture, though little of it crosses; nobody has tried it on a real phone.
 
-**Next:** the engine of the studio (L1, then K13): packed numbers in Kravo (`bytes(n)`, which the owner allowed on 2 January 2027), tiles, layers, the released app's brushes, undo. **Needed from the owner:** `Drawnday-next.apk` with its opening tried on the phone: whether they are smooth, and whether the new look is right.
+L1 is there: `bytes(n)` in Kravo makes a list with one byte for each number. 16 million of them need 3 ms and 15 MB where a usual list needs 65 ms and 248 MB, and mixing them goes three to four times as fast. Nothing in KGP uses it yet.
+
+The program of Drawnday-next grew by about 0.4 MB for each kind of phone with the kept shapes: the types of `Stage`'s functions got wider, so the compiler makes more copies of them. Looked for and not found: one change that does it alone.
+
+The released app's studio got three things on 2 January 2027 that this engine must do as well: opacity for the eraser that holds for a whole stroke, erasing with any brush, and clipping a layer.
+
+**Next:** the engine of the studio (K13): `bytes(n)` in the letters, pictures and wire, then tiles, layers, the released app's brushes, undo. **Needed from the owner:** `Drawnday-next.apk` with its opening tried on the phone: whether they are smooth, and whether the new look is right.

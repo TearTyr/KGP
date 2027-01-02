@@ -1,0 +1,443 @@
+# A sheet to paint on: layers of tiles, strokes of a brush or an eraser, and steps back.
+#
+# A tile has 64 by 64 dots of four bytes: red, green and blue already times alpha, then alpha.
+# A tile is never changed once it is on a layer. What changes is made anew, so a step back only
+# puts the old tile there again, and an empty part of a layer needs no memory of its own.
+# A stroke is gathered for itself, as how much of each dot it covers, and goes onto its layer when it
+# ends. So an opacity of 50% is 50%, also where the stroke crosses itself, for brush and eraser.
+use bit
+use math
+
+const SIDE = 64
+const DOTS = 4096
+const STEPS = 1024          # so finely a print is known from its middle to its edge
+
+# `size` in dots; `hard`, `thin` (what is left of the size without pressure), `faint` (of the flow),
+# `flow`, `opacity` from 0 to 1; `step` in parts of the size.
+const BRUSH = {size: 14, hard: 1, thin: 0.25, faint: 1, flow: 1, opacity: 1, step: 0.1, color: [43, 38, 34], erase: false}
+
+model Layer:
+    name = ""
+    on = true
+    opacity = 255
+    clip = false            # only where the layer below has something
+    lock = false            # paint changes colors, and not the shape
+    tiles = []
+    used = bytes(0)
+end
+
+to part(a, b):
+    n = a * b + 128
+    return bit.shr(n + bit.shr(n, 8), 8)
+end
+
+# How strong a print is, from its middle (0) to half a dot beyond its edge (STEPS), by the square of the way.
+to hill(r, hard):
+    out = bytes(STEPS + 1)
+    for each i from 0 to STEPS:
+        d = (r + 0.5) * math.sqrt(i / STEPS)
+        a = math.clamp(r + 0.5 - d, 0, 1)
+        if hard < 1: a *= (1 + math.cos(math.PI * math.clamp((d / r - hard) / (1 - hard), 0, 1))) / 2 end
+        out[i] = math.round(255 * a)
+    end
+    return out
+end
+
+# One print on what a stroke covers of a tile. `x` and `y` are its middle, seen from the tile.
+to soak(cover, hill_, x, y, r, flow):
+    far = r + 0.5
+    all = far * far
+    k = STEPS / all
+    top = math.max(0, math.floor(y - far))
+    low = math.min(SIDE - 1, math.floor(y + far))
+    row = top
+    while row <= low:
+        dy = row + 0.5 - y
+        rest = all - dy * dy
+        if rest > 0:
+            half = math.sqrt(rest)
+            col = math.max(0, math.ceil(x - half - 0.5))
+            last_ = math.min(SIDE - 1, math.floor(x + half - 0.5))
+            n = row * SIDE + col
+            dx = col + 0.5 - x
+            while col <= last_:
+                old = cover[n]
+                if old < 255:
+                    a = hill_[math.min(STEPS, math.floor((dx * dx + dy * dy) * k))]
+                    if flow < 255: a = part(a, flow) end
+                    cover[n] = old + part(a, 255 - old)
+                end
+                n += 1
+                dx += 1
+                col += 1
+            end
+        end
+        row += 1
+    end
+end
+
+# A tile with a stroke on it: 0 paints, 1 takes away, 2 paints only where something is.
+to painted(tile, cover, red, green, blue, opacity, way):
+    out = tile.slice(0)
+    i = 0
+    n = 0
+    while i < DOTS:
+        a = cover[i]
+        if a > 0:
+            a = part(a, opacity)
+            left = 255 - a
+            if way == 2: a = part(a, tile[n + 3]) end
+            if way == 1: a = 0 end
+            out[n] = part(red, a) + part(tile[n], left)
+            out[n + 1] = part(green, a) + part(tile[n + 1], left)
+            out[n + 2] = part(blue, a) + part(tile[n + 2], left)
+            if way != 2: out[n + 3] = a + part(tile[n + 3], left) end
+        end
+        i += 1
+        n += 4
+    end
+    return out
+end
+
+# Lays a tile over `out`. `base` is the tile below that cuts it, if `cuts`.
+to lay(out, tile, opacity, base, cuts):
+    n = 0
+    while n < DOTS * 4:
+        if tile[n + 3] > 0:
+            k = opacity
+            if cuts: k = part(k, base[n + 3]) end
+            left = 255 - part(tile[n + 3], k)
+            out[n] = math.min(255, part(tile[n], k) + part(out[n], left))
+            out[n + 1] = math.min(255, part(tile[n + 1], k) + part(out[n + 1], left))
+            out[n + 2] = math.min(255, part(tile[n + 2], k) + part(out[n + 2], left))
+        end
+        n += 4
+    end
+end
+
+model Sheet:
+    wide = 0
+    high = 0
+    across = 0
+    down = 0
+    paper = [255, 253, 248]
+    layers = []
+    held = 0                # the layer in the hand
+    empty = bytes(0)
+    past = []
+    future = []
+    brush = none            # of the stroke that is on its way
+    covers = []
+    wet = []                # the tiles that it touches
+    is_wet = bytes(0)
+    fresh = []              # the tiles that look different since `news` was asked
+    is_fresh = bytes(0)
+    hills = []
+    x = 0
+    y = 0
+    p = 0
+    left = 0
+
+    to add_layer(name):
+        l = Layer()
+        l.name = name
+        l.tiles = list_of(self.across * self.down, self.empty)
+        l.used = bytes(self.across * self.down)
+        self.layers.add(l)
+        self.held = length of self.layers - 1
+        return l
+    end
+
+    to touch(t):
+        if self.is_fresh[t] is 0:
+            self.is_fresh[t] = 1
+            self.fresh.add(t)
+        end
+    end
+    to touch_all():
+        for each t from 0 to self.across * self.down - 1: self.touch(t) end
+    end
+    # The tiles to draw again.
+    to news():
+        out = self.fresh
+        for each t in out: self.is_fresh[t] = 0 end
+        self.fresh = []
+        return out
+    end
+
+    # --- a stroke ---
+
+    to begin(brush, x, y, p = 1):
+        b = {}
+        for each name in BRUSH: b[name] = brush.get(name, BRUSH[name]) end
+        self.brush = b
+        self.hills = list_of(math.ceil(b.size * 2) + 8, bytes(0))
+        self.x = x
+        self.y = y
+        self.p = p
+        self.left = 0
+        self.print_at(x, y, p)
+        self.left = math.max(0.5, b.size * b.step)
+    end
+
+    # Prints in even steps to the next point.
+    to go(x, y, p = 1):
+        step = math.max(0.5, self.brush.size * self.brush.step)
+        far = math.sqrt((x - self.x) * (x - self.x) + (y - self.y) * (y - self.y))
+        d = self.left
+        while d <= far:
+            t = d / far
+            self.print_at(self.x + (x - self.x) * t, self.y + (y - self.y) * t, self.p + (p - self.p) * t)
+            d += step
+        end
+        self.left = d - far
+        self.x = x
+        self.y = y
+        self.p = p
+    end
+
+    to print_at(x, y, p):
+        b = self.brush
+        # In quarters of a dot, so that each size is worked out only once.
+        i = math.max(2, math.round(b.size * 2 * (b.thin + (1 - b.thin) * p)))
+        r = i / 4
+        if length of self.hills[i] is 0: self.hills[i] = hill(r, b.hard) end
+        flow = math.round(255 * b.flow * (b.faint + (1 - b.faint) * p))
+        far = r + 0.5
+        for each ty from math.max(0, math.floor((y - far) / SIDE)) to math.min(self.down - 1, math.floor((y + far) / SIDE)):
+            for each tx from math.max(0, math.floor((x - far) / SIDE)) to math.min(self.across - 1, math.floor((x + far) / SIDE)):
+                t = ty * self.across + tx
+                if self.is_wet[t] is 0:
+                    self.is_wet[t] = 1
+                    self.wet.add(t)
+                    self.covers[t] = bytes(DOTS)
+                end
+                self.touch(t)
+                soak(self.covers[t], self.hills[i], x - tx * SIDE, y - ty * SIDE, r, flow)
+            end
+        end
+    end
+
+    to with_stroke(l, t):
+        b = self.brush
+        way = 0
+        if l.lock: way = 2 end
+        if b.erase: way = 1 end
+        return painted(l.tiles[t], self.covers[t], b.color[0], b.color[1], b.color[2], math.round(255 * b.opacity), way)
+    end
+
+    # The stroke goes onto its layer.
+    to end_stroke():
+        l = self.layers[self.held]
+        step = {layer: l, at_: [], tiles: [], used: []}
+        for each t in self.wet:
+            if l.used[t] is 1 or not self.brush.erase and not l.lock:
+                step.at_.add(t)
+                step.tiles.add(l.tiles[t])
+                step.used.add(l.used[t])
+                l.tiles[t] = self.with_stroke(l, t)
+                l.used[t] = 1
+            end
+        end
+        self.drop()
+        if step.at_ is not empty:
+            self.past.add(step)
+            self.future = []
+        end
+    end
+
+    # It was no stroke, but a second finger.
+    to forget(): self.drop() end
+    to drop():
+        for each t in self.wet:
+            self.is_wet[t] = 0
+            self.covers[t] = self.empty
+            self.touch(t)
+        end
+        self.wet = []
+        self.brush = none
+    end
+
+    # --- steps back ---
+
+    to undo(): return self.swap(self.past, self.future) end
+    to redo(): return self.swap(self.future, self.past) end
+    to swap(before, after):
+        if before is empty or self.brush is not none: return false end
+        step = before.pop()
+        l = step.layer
+        for each i from 0 to length of step.at_ - 1:
+            t = step.at_[i]
+            tile = l.tiles[t]
+            used = l.used[t]
+            l.tiles[t] = step.tiles[i]
+            l.used[t] = step.used[i]
+            step.tiles[i] = tile
+            step.used[i] = used
+            self.touch(t)
+        end
+        after.add(step)
+        return true
+    end
+
+    # --- what is seen ---
+
+    # A tile as it looks, with the stroke that is on its way.
+    to look(t):
+        out = bytes(DOTS * 4)
+        fill(out, self.paper[0], self.paper[1], self.paper[2])
+        base = none
+        base_tile = self.empty
+        base_used = false
+        for each i from 0 to length of self.layers - 1:
+            l = self.layers[i]
+            live = self.brush is not none and i is self.held and self.is_wet[t] is 1
+            used = l.used[t] is 1 or live and not self.brush.erase and not l.lock
+            tile = l.tiles[t]
+            if used and live: tile = self.with_stroke(l, t) end
+            if not l.clip:
+                base = l
+                base_tile = tile
+                base_used = used
+            end
+            cuts = l.clip and base is not none
+            if l.on and used and (not cuts or base.on and base_used): lay(out, tile, l.opacity, base_tile, cuts) end
+        end
+        return out
+    end
+
+    # One dot: [red, green, blue].
+    to dot(x, y):
+        tile = self.look(math.floor(y / SIDE) * self.across + math.floor(x / SIDE))
+        n = (y % SIDE * SIDE + x % SIDE) * 4
+        return [tile[n], tile[n + 1], tile[n + 2]]
+    end
+end
+
+to fill(out, red, green, blue):
+    n = 0
+    while n < DOTS * 4:
+        out[n] = red
+        out[n + 1] = green
+        out[n + 2] = blue
+        out[n + 3] = 255
+        n += 4
+    end
+end
+
+to list_of(n, what):
+    out = []
+    for each i from 1 to n: out.add(what) end
+    return out
+end
+
+to sheet(wide, high):
+    s = Sheet()
+    s.wide = wide
+    s.high = high
+    s.across = math.ceil(wide / SIDE)
+    s.down = math.ceil(high / SIDE)
+    many = s.across * s.down
+    s.empty = bytes(DOTS * 4)
+    s.covers = list_of(many, s.empty)
+    s.is_wet = bytes(many)
+    s.is_fresh = bytes(many)
+    s.add_layer("Layer 1")
+    return s
+end
+
+# --- tests ---
+
+const RED = {size: 20, thin: 1, color: [200, 0, 0]}
+to line(s, brush, points):
+    s.begin(brush, points[0][0], points[0][1])
+    for each p in points.slice(1): s.go(p[0], p[1]) end
+    s.end_stroke()
+end
+to near(a, b):
+    for each i from 0 to 2:
+        if math.abs(a[i] - b[i]) > 2: return false end
+    end
+    return true
+end
+to also(brush, more):
+    out = {}
+    for each name in brush: out[name] = brush[name] end
+    for each name in more: out[name] = more[name] end
+    return out
+end
+
+test "a line is where it was drawn, over the edges of tiles too":
+    s = sheet(200, 200)
+    line(s, RED, [[20, 64], [180, 64]])
+    for each x in [20, 63, 64, 128, 180]: assert s.dot(x, 64) is [200, 0, 0], "{x} {s.dot(x, 64)}" end
+    assert s.dot(100, 53) is [255, 253, 248]
+    assert s.dot(100, 75) is [255, 253, 248]
+    assert s.dot(195, 64) is [255, 253, 248]
+end
+
+test "opacity holds for a whole stroke, also where it crosses itself":
+    s = sheet(128, 128)
+    there = [[20, 40], [100, 40], [20, 40], [100, 40]]
+    line(s, also(RED, {opacity: 0.5}), there)
+    assert near(s.dot(60, 40), [228, 127, 124]), "{s.dot(60, 40)}"
+    line(s, RED, there)
+    line(s, also(RED, {opacity: 0.5, erase: true}), there)
+    assert near(s.dot(60, 40), [228, 127, 124]), "{s.dot(60, 40)}"
+    line(s, also(RED, {erase: true}), there)
+    assert near(s.dot(60, 40), [255, 253, 248])
+end
+
+test "a soft brush is strong in its middle and ends without an edge":
+    s = sheet(128, 128)
+    line(s, {size: 60, thin: 1, hard: 0, color: [0, 0, 0], step: 1}, [[64, 64], [64.1, 64]])
+    list = [64, 72, 80, 88, 96].map(when(x): return s.dot(x, 64)[0] end)
+    for each i from 1 to 4: assert list[i] > list[i - 1], "{list}" end
+    assert list[0] < 5 and list[4] > 250, "{list}"
+end
+
+test "a clipped layer is seen only where the one below has something, while it is erased too":
+    s = sheet(128, 128)
+    line(s, RED, [[20, 40], [60, 40]])
+    l = s.add_layer("Layer 2")
+    l.clip = true
+    line(s, also(RED, {size: 60, color: [0, 0, 200]}), [[40, 40], [100, 40]])
+    assert s.dot(50, 40) is [0, 0, 200]
+    assert s.dot(90, 40) is [255, 253, 248]
+    assert s.dot(50, 60) is [255, 253, 248]
+    s.held = 0
+    s.begin(also(RED, {erase: true}), 50, 40)
+    assert s.dot(50, 40) is [255, 253, 248]
+    s.forget()
+    assert s.dot(50, 40) is [0, 0, 200]
+    s.layers[0].on = false
+    assert s.dot(50, 40) is [255, 253, 248]
+end
+
+test "on a locked layer the shape stays":
+    s = sheet(128, 128)
+    line(s, RED, [[20, 40], [60, 40]])
+    s.layers[0].lock = true
+    line(s, also(RED, {size: 60, color: [0, 0, 200]}), [[40, 40], [100, 40]])
+    assert s.dot(50, 40) is [0, 0, 200]
+    assert s.dot(50, 55) is [255, 253, 248]
+    assert s.dot(100, 40) is [255, 253, 248]
+end
+
+test "steps go back and forth, and only what changed is drawn again":
+    s = sheet(640, 640)
+    line(s, RED, [[20, 20], [40, 20]])
+    line(s, also(RED, {color: [0, 0, 200]}), [[20, 20], [40, 20]])
+    s.news()
+    assert s.undo()
+    assert s.news() is [0]
+    assert s.dot(30, 20) is [200, 0, 0]
+    assert s.undo()
+    assert s.layers[0].used[0] is 0
+    assert not s.undo()
+    assert s.redo() and s.redo()
+    assert s.dot(30, 20) is [0, 0, 200]
+    assert s.undo()
+    line(s, RED, [[300, 300], [310, 300]])
+    assert not s.redo()
+end

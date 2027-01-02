@@ -607,4 +607,18 @@ The program of Drawnday-next grew by about 0.4 MB for each kind of phone with th
 
 The released app's studio got three things on 2 January 2027 that this engine must do as well: opacity for the eraser that holds for a whole stroke, erasing with any brush, and clipping a layer.
 
-**Next:** the engine of the studio (K13): `bytes(n)` in the letters, pictures and wire, then tiles, layers, the released app's brushes, undo. **Needed from the owner:** `Drawnday-next.apk` with its opening tried on the phone: whether they are smooth, and whether the new look is right.
+### The sheet to paint on (K13, begun 2 January 2027)
+
+`studio/sheet.kv` holds a drawing and paints on it, in Kravo alone. Tiles of 64 by 64 dots, each a list of bytes; a tile on a layer is never changed but made anew, so a step back only puts the old one there again, and empty parts need no memory. A stroke is gathered for itself and goes onto its layer when it ends. So the opacity holds for a whole stroke, for the brush and the eraser, and any brush can erase. There are layers with opacity, clipping to the layer below (also while that one is erased), a locked shape, hard and soft round tips, size and flow by pressure, and undo and redo of strokes.
+
+| On a PC, a sheet of 1500 by 2000 | |
+|---|---|
+| One point of a pen of 14 dots | 0.01 ms |
+| One point of an airbrush of 180 dots | 0.15 to 0.19 ms |
+| A large stroke of it goes onto its layer (125 tiles) | 3 to 4 ms |
+| One tile as it looks, with its layers | 0.03 to 0.04 ms |
+| A step back | 0.01 ms |
+
+Looked at: a pen, an airbrush, a layer clipped to it and half an eraser through both. **Not there yet:** tips and grains from pictures, scatter, smudge, the 16 other blends, steps back for what is done to layers, choosing and moving a part, and above all the way to the screen: no finger has painted on it, and no phone has run it.
+
+**Next:** the changed tiles go to the graphics card (`news` names them), a page of the studio in Drawnday-next with one pen, tried on the phone for its delay; then layers, the released app's brushes, undo. **Needed from the owner:** `Drawnday-next.apk` with its opening tried on the phone: whether they are smooth, and whether the new look is right.

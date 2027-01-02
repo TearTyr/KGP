@@ -1,4 +1,4 @@
-# A frame (ui.kv) as the graphics card takes it: one list of whole numbers, 24 for each shape.
+# A frame (ui.kv) as the graphics card takes it: one list of whole numbers, 18 for each shape.
 # It draws them one after the other. What a shape looks like says paint.kv; PIECE has to come
 # out the same.
 use math
@@ -6,7 +6,7 @@ use "./paint.kv"
 use "./letters.kv"
 use "./pictures.kv"
 
-const NUMBERS = 24
+const NUMBERS = 18
 # Places and lengths are in sixteenths of a dot.
 const FINE = 16
 
@@ -25,13 +25,14 @@ const PARTS = 65536                     # the sides of a picture
 # shortcut: written in the language of the driver, until KGP translates them from Kravo (L11)
 const POINTS = "#version 300 es
 precision highp float;
+precision highp isampler2D;
 uniform ivec2 u_screen;
+uniform isampler2D u_groups;
 layout(location = 0) in ivec4 i_at;
 layout(location = 1) in ivec4 i_form;
 layout(location = 2) in ivec4 i_part;
 layout(location = 3) in ivec4 i_color;
-layout(location = 4) in ivec4 i_clip;
-layout(location = 5) in ivec4 i_edge;
+layout(location = 4) in ivec2 i_group;
 out vec2 v_at, v_dot, v_part;
 flat out vec4 v_size, v_form, v_clip, v_edge;
 out vec4 v_fill;
@@ -39,25 +40,37 @@ flat out vec4 v_line;
 flat out float v_kind;
 vec3 color(float n) \{ return vec3(floor(n / 65536.), mod(floor(n / 256.), 256.), mod(n, 256.)) / 255.; \}
 void main() \{
-  vec4 a_at = vec4(i_at), a_form = vec4(i_form), a_part = vec4(i_part), a_color = vec4(i_color), a_clip = vec4(i_clip), a_edge = vec4(i_edge);
+  vec4 a_at = vec4(i_at), a_form = vec4(i_form), a_part = vec4(i_part), a_color = vec4(i_color);
+  // Where its group is now: how far it has gone, how much it has grown, how much of it is there.
+  vec4 place = vec4(texelFetch(u_groups, ivec2(0, i_group.x), 0)), edge = vec4(texelFetch(u_groups, ivec2(2, i_group.x), 0));
+  vec2 go = place.xy / 256.;
+  float grow = place.z / 65536.;
+  v_clip = vec4(texelFetch(u_groups, ivec2(1, i_group.x), 0)) / 16.;
+  v_edge = vec4(edge.xy / 16., edge.z / 65536., 0);
   vec2 corner = vec2(ivec2(0x1A, 0x34) >> gl_VertexID & 1);
   v_kind = floor(a_color.w / 256.);
-  float there = mod(a_color.w, 256.) / 255.;
-  v_form = a_form / 16.; v_clip = a_clip / 16.; v_edge = vec4(a_edge.xy / 16., a_edge.z / 65536., 0);
+  float there = mod(a_color.w, 256.) / 255. * clamp(place.w / 65536., 0., 1.);
+  // A finger is on it.
+  if (i_group.y > 0 && float(i_group.y) == edge.w) there *= .55;
+  // Nothing to see: no corner of it reaches the glass.
+  if (there <= 0. || v_edge.x >= v_edge.y) \{ gl_Position = vec4(2, 2, 0, 1); return; \}
+  // Words go by whole dots, as their letters were drawn for whole dots.
+  if (v_kind == 1. && grow == 1. && a_form == vec4(0)) go = floor(go + .5);
+  v_form = a_form / 16. * vec4(vec3(grow), v_kind == 5. || v_kind == 6. ? 1. : grow);
   v_fill = vec4(color(a_color.x), there); v_line = vec4(color(a_color.y), there);
-  v_size = a_at / 16.; v_part = vec2(0);
+  v_size = a_at / 16. * grow; v_part = vec2(0);
   if (v_kind == 3.) \{
     int i = gl_VertexID;
-    v_dot = (i == 0 ? a_at.xy : i == 1 ? a_at.zw : a_form.xy) / 16.;
+    v_dot = (i == 0 ? a_at.xy : i == 1 ? a_at.zw : a_form.xy) / 16. * grow + go;
     v_fill.rgb = color(i == 0 ? a_color.x : i == 1 ? a_color.y : a_color.z);
     v_at = v_dot;
   \} else if (v_kind == 8.) \{
     int i = gl_VertexID;
-    v_dot = (i == 0 ? a_at.xy : i == 1 ? a_at.zw : a_form.xy) / 16.;
+    v_dot = (i == 0 ? a_at.xy : i == 1 ? a_at.zw : a_form.xy) / 16. * grow + go;
     v_part = (i == 0 ? a_form.zw : i == 1 ? a_part.xy : a_part.zw) / 65536.;
     v_at = v_dot;
   \} else if (v_kind == 2.) \{
-    vec2 a = v_size.xy, way = v_size.zw - a;
+    vec2 a = v_size.xy + go, way = v_size.zw + go - a;
     float far = length(way), half_ = max(v_form.x, v_form.y) / 2. + 1.;
     vec2 along = far > 0. ? way / far : vec2(1, 0), side = vec2(-along.y, along.x);
     v_at = vec2(mix(-half_, far + half_, corner.x), mix(-half_, half_, corner.y));
@@ -65,15 +78,15 @@ void main() \{
     v_size = vec4(0, 0, far, 0);
   \} else if (v_kind == 1. && a_form != vec4(0)) \{
     // A letter that is turned or stretched, with half a dot around it for its edges.
-    vec4 m = a_form / 4096.;
-    v_at = mix(vec2(-.5), v_size.zw + .5, corner);
-    v_dot = v_size.xy + vec2(dot(m.xy, v_at), dot(m.zw, v_at));
+    vec4 m = a_form / 4096. * grow;
+    v_at = mix(vec2(-.5), a_at.zw / 16. + .5, corner);
+    v_dot = v_size.xy + go + vec2(dot(m.xy, v_at), dot(m.zw, v_at));
     v_part = a_part.xy + v_at;
   \} else \{
-    vec2 more = vec2(v_kind == 1. ? 0. : 1.);
+    vec2 more = vec2(v_kind != 1. ? 1. : grow == 1. ? 0. : .5);
     v_at = mix(-more, v_size.zw + more, corner);
-    v_dot = v_size.xy + v_at;
-    v_part = v_kind == 7. ? (a_part.xy + a_part.zw * v_at / v_size.zw) / 65536. : a_part.xy + v_at;
+    v_dot = v_size.xy + go + v_at;
+    v_part = v_kind == 7. ? (a_part.xy + a_part.zw * v_at / v_size.zw) / 65536. : a_part.xy + v_at / grow;
   \}
   gl_Position = vec4(v_dot / vec2(u_screen) * vec2(2, -2) + vec2(-1, 1), 0, 1);
 \}"
@@ -138,135 +151,412 @@ to one(text):
     return c[0] * 65536 + c[1] * 256 + c[2]
 end
 
-# The ground, and then everything in the frame. Without `seen` (pictures.kv) a picture is only its
-# color; with it, `seen.runs` says afterwards which shapes show which picture.
-to shapes(frame, page, shelf, seen = none):
+# --- what the card keeps ---
+
+# The card keeps the shapes of a picture, each with the number of its group, and a table of the
+# groups: where each is, how large, how much of it is there and what is seen of it. What only moves,
+# grows, fades or scrolls needs new rows of that table and no new shape. So a page that comes in, or
+# a ground that drifts, costs the program and the phone next to nothing.
+#
+#   kept = gpu.keep()
+#   p = gpu.picture(kept, frame, page, shelf, seen)
+#   p.count, p.runs       all shapes, and which of them show which picture (pictures.kv)
+#   p.groups              twelve numbers for each group
+#   p.news                [first shape, its numbers] for what is not there yet
+#   p.whole               true: the card has to make room for `count` shapes, and `news` is all of them
+#
+# A layer with an `id` is the same as in the picture before as long as its `id` is. One that is changed
+# keeps its place when it has the same `slot`; only what is another one in it is sent. Of layers
+# without both, the first is the first again, and so on. Nothing is seen of a layer that is gone, and
+# its place is used again when the room is full.
+const ROW = 12                          # numbers of a group
+const SPARE = 16                        # free places after a layer that changes
+
+to keep(): return {parts: [], used: 0, room: 0} end
+
+to picture(kept, frame, page, shelf, seen = none):
+    ground = "ground {page.ground} {page.wide} {page.high}"
+    layers = [{
+        id: ground, touched: none,
+        items: [{k: "box", g: 0, t: none, box: [0, 0, page.wide / page.sharp, page.high / page.sharp], cut: [0, 0], fill: page.ground}],
+        places: [{x: 0, y: 0, s: 1, o: 1, box: EVERYWHERE.box, edge: EVERYWHERE.edge}]
+    }]
+    for each l in paint.layers_of(frame): layers.add(l) end
+    news = []
+    live = where_they_are(kept, layers)
+    full = kept.parts is empty
+    for each i from 0 to length of layers - 1:
+        if full: break end
+        l = layers[i]
+        part = live[i]
+        if part is none:
+            part = part_of(l, page, shelf, seen)
+            live[i] = part
+            kept.parts.add(part)
+            full = not put_down(kept, live, part, l)
+            if not full: news.add([part.first, part.list]) end
+        else if not same(part, l, page, seen):
+            made = made_of(l, page, shelf, seen)
+            before = part.list
+            take(part, made)
+            part.id = l.get("id")
+            full = part.many > part.room or length of l.places > part.rows
+            # What the one before had beyond this one is nothing now.
+            while length of part.list < length of before: part.list.add(0) end
+            to_row(part)
+            part_ = changed(before, part.list)
+            if part_ is not none: news.add([part.first + part_[0], part.list.slice(part_[0] * NUMBERS, part_[1] * NUMBERS)]) end
+        end
+    end
+    if full:
+        news = []
+        before = kept.parts
+        live = layers.map(when(l):
+            for each old in before:
+                if same(old, l, page, seen): return old end
+            end
+            return part_of(l, page, shelf, seen)
+        end)
+        all = 0
+        for each part in live:
+            # Without what was nothing already.
+            part.list = part.list.slice(0, part.many * NUMBERS)
+            all += part.many
+        end
+        kept.parts = live
+        kept.used = 0
+        # Room for the next pages too.
+        kept.room = all * 3 + 40 * SPARE
+        for each part in live: part.rows = 0 end
+        for each i from 0 to length of live - 1:
+            put_down(kept, live, live[i], layers[i])
+            news.add([live[i].first, live[i].list])
+        end
+    end
+    if seen is not none:
+        for each part in live:
+            for each p in part.shown: p.used = seen.turn end
+        end
+    end
+    return {count: kept.room, whole: full, news: news, groups: table(live, layers, page), runs: runs_of(live)}
+end
+
+# The part that each layer had, or none.
+to where_they_are(kept, layers):
+    for each part in kept.parts: part.live = false end
     out = []
-    s = page.sharp * FINE
-    fine = when(n): return math.round(n * s) end
-    clip_of = when(w):
-        list = w.box.map(fine)
-        for each e in w.edge: list.add(fine(e)) end
-        list.add(math.round(page.lean * 65536))
-        list.add(0)
-        return list
+    at = 0
+    for each l in layers:
+        slot = l.get("slot", l.get("id"))
+        while at < length of kept.parts and kept.parts[at].slot is not slot: at += 1 end
+        if at is length of kept.parts:
+            # What is drawn later has to lie behind it, so the others come anew too.
+            out.add(none)
+            continue
+        end
+        kept.parts[at].live = true
+        out.add(kept.parts[at])
+        at += 1
     end
-    layers = paint.layers_of(frame)
-    # Twelve numbers of the shape, its three colors, its kind and how much of it is there.
-    add = when(list, clip, kind, dim):
-        for each n in list: out.add(n) end
-        out.add(kind * 256 + math.round(255 * paint.part_of(dim)))
-        for each n in clip: out.add(n) end
+    return out
+end
+
+to part_of(l, page, shelf, seen):
+    part = {id: l.get("id"), slot: l.get("slot", l.get("id")), live: true, first: 0, room: 0, row: 0, rows: 0}
+    take(part, made_of(l, page, shelf, seen))
+    return part
+end
+
+# Gives a part its room behind all others, and rows of the table that no living one has. False when
+# there is no room.
+to put_down(kept, live, part, l):
+    part.room = part.many
+    rows = length of l.places
+    if part.id is none:
+        part.room += math.floor(part.many / 4) + SPARE
+        rows += SPARE
     end
-    ground = one(page.ground)
-    add([0, 0, page.wide * FINE, page.high * FINE, 0, 0, 0, 0, 0, 0, 0, 0, ground, 0, 0], clip_of(EVERYWHERE), BOX, 1)
-    for each layer in layers:
-        clips = layer.places.map(clip_of)
-        for each item in layer.items:
-            dim = paint.dim_of(layer, item, page)
-            if dim <= 0: continue end
-            item = paint.moved(item, layer.places[item.g], page.sharp)
-            if item.k is "box" or item.k is "picture":
-                b = item.box
-                if b[2] <= 0 or b[3] <= 0: continue end
-                if item.k is "picture" and seen is not none:
-                    p = pictures.of_file(seen, item.src, math.max(b[2], b[3]) * page.sharp)
-                    if p is not none:
-                        pictures.show_in(seen, length of out / NUMBERS, p.place)
-                        f = fitted(b, p, item.contain)
-                        cut = [0, 0]
-                        if not item.contain: cut = item.cut end
-                        add([fine(f[0]), fine(f[1]), fine(f[2]), fine(f[3]), fine(cut[0]), fine(cut[1]), fine(item.get("round", 0)), 0, f[4], f[5], f[6], f[7], 0, 0, 0], clips[item.g], PICTURE, dim)
-                        continue
-                    end
-                    if item.contain: continue end
-                end
-                kind = BOX
-                fill = 0
-                thick = 0
-                line = 0
-                if item.fill is not none: fill = one(item.fill) else: kind = FRAME_ONLY end
-                if item.has("border"):
-                    thick = fine(item.border[0])
-                    line = one(item.border[1])
-                end
-                if item.has("shade"):
-                    kind = SHADE_DOWN
-                    if item.shade[0] is -2: kind = SHADE_RIGHT end
-                    line = one(item.shade[1])
-                    # How much of the first color there is: nothing where no color was given.
-                    thick = FINE
-                    if item.fill is none:
-                        fill = line
-                        thick = 0
-                    end
-                    add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], clips[item.g], kind, dim)
-                else if kind is BOX or thick > 0:
-                    add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], clips[item.g], kind, dim)
-                end
-            else if item.k is "text" and letters.formed(item, page.sharp):
-                color = one(item.color)
-                set = letters.turned(shelf, item, page.sharp)
-                m = set.form.map(when(n): return math.round(n * 4096) end)
-                for each i from 0 to length of set.list / 3 - 1:
-                    l = set.list[i * 3]
-                    add([math.round(set.list[i * 3 + 1] * FINE), math.round(set.list[i * 3 + 2] * FINE), l.wide * FINE, l.high * FINE, m[0], m[1], m[2], m[3], l.x, l.y, 0, 0, color, 0, 0], clips[item.g], LETTER, dim)
-                end
-            else if item.k is "text":
-                color = one(item.color)
-                set = letters.set_out(shelf, item, page.sharp)
-                for each i from 0 to length of set / 3 - 1:
-                    l = set[i * 3]
-                    add([set[i * 3 + 1] * FINE, set[i * 3 + 2] * FINE, l.wide * FINE, l.high * FINE, 0, 0, 0, 0, l.x, l.y, 0, 0, color, 0, 0], clips[item.g], LETTER, dim)
-                end
-            else if item.k is "line":
-                for each p in paint.pieces(item):
-                    add([fine(p[0]), fine(p[1]), fine(p[2]), fine(p[3]), fine(p[4] * 2), fine(p[5] * 2), 0, 0, 0, 0, 0, 0, whole(p[6]), whole(p[7]), 0], clips[item.g], LINE, dim)
-                end
-            else if item.k is "skin":
-                p = item.points
-                shown = none
-                far = 0
-                for each i from 2 to length of p - 1: far = math.max(far, math.abs(p[i] - p[i % 2])) end
-                if seen is not none: shown = pictures.of_file(seen, item.src, far * page.sharp) end
-                # Until it is there, the plate has its color, or nothing.
-                if shown is none and item.fill is none: continue end
-                f = [0, 0, PARTS, PARTS]
-                if shown is not none: f = fitted([0, 0, item.room[0], item.room[1]], shown, false).slice(4) end
-                part = when(i): return [f[0] + math.round(f[2] * item.parts[i * 2]), f[1] + math.round(f[3] * item.parts[i * 2 + 1])] end
-                c = item.corners
-                for each t from 0 to length of c / 3 - 1:
-                    a = c[t * 3]
-                    b = c[t * 3 + 1]
-                    d = c[t * 3 + 2]
-                    if shown is none:
-                        same = one(item.fill)
-                        add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, same, same, same], clips[item.g], CORNERS, dim)
-                    else:
-                        u = part(a)
-                        v = part(b)
-                        w = part(d)
-                        pictures.show_in(seen, length of out / NUMBERS, shown.place)
-                        add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), u[0], u[1], v[0], v[1], w[0], w[1], 0, 0, 0], clips[item.g], SKIN, dim)
-                    end
-                end
-            else if item.k is "mesh":
-                p = item.points
-                if item.has("to"): p = paint.mixed(p, item.to, item.part) end
-                colors = item.colors.map(one)
-                c = item.corners
-                # shortcut: their edges are hard, until the card draws four samples for each dot (K5)
-                for each t from 0 to length of c / 3 - 1:
-                    a = c[t * 3]
-                    b = c[t * 3 + 1]
-                    d = c[t * 3 + 2]
-                    add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, colors[a], colors[b], colors[d]], clips[item.g], CORNERS, dim)
-                end
+    if kept.used + part.room > kept.room: return false end
+    part.first = kept.used
+    kept.used += part.room
+    part.rows = 0
+    row = 0
+    again = true
+    while again:
+        again = false
+        for each p in live:
+            if p is none or p.rows is 0: continue end
+            if row < p.row + p.rows and p.row < row + rows:
+                row = p.row + p.rows
+                again = true
             end
         end
     end
-    if seen is not none: pictures.end_(seen, length of out / NUMBERS) end
+    part.row = row
+    part.rows = rows
+    to_row(part)
+    kept.parts = kept.parts.filter(when(p): return p.live or p.row >= row + rows or p.row + p.rows <= row end)
+    return true
+end
+
+to same(part, l, page, seen):
+    if part.id is none or part.id is not l.get("id") or length of part.stood is not length of l.places: return false end
+    # A picture of it has come since then, or another one has lost its place.
+    if seen is not none and part.version >= 0 and part.version is not seen.version: return false end
+    # What lay far above and below the glass was left out when the shapes were made.
+    for each i from 0 to length of l.places - 1:
+        was = part.stood[i]
+        if was is none: continue end
+        p = l.places[i]
+        if p.s is not was[1] or math.abs(p.y - was[0]) * page.sharp > page.high * 0.9: return false end
+    end
+    return true
+end
+
+# The first shape that is another one now, and the one after the last, or none.
+to changed(before, list):
+    first = 0
+    last = length of list
+    both = math.min(length of before, last)
+    while first < both and before[first] is list[first]: first += 1 end
+    if first is last: return none end
+    if both is last: while before[last - 1] is list[last - 1]: last -= 1 end end
+    return [math.floor(first / NUMBERS), math.ceil(last / NUMBERS)]
+end
+
+to take(part, made):
+    part.list = made.list
+    part.many = length of made.list / NUMBERS
+    part.based = 0
+    part.runs = made.runs
+    part.shown = made.shown
+    part.version = made.version
+    part.stood = made.stood
+end
+
+# The groups of a layer begin at its first row of the table.
+to to_row(part):
+    for each i from 0 to part.many - 1: part.list[i * NUMBERS + 16] += part.row - part.based end
+    part.based = part.row
+end
+
+to table(parts, layers, page):
+    out = []
+    rows = 0
+    for each p in parts: rows = math.max(rows, p.row + p.rows) end
+    repeat rows * ROW times: out.add(0) end
+    s = page.sharp
+    for each i from 0 to length of parts - 1:
+        at = parts[i].row * ROW
+        on = 0
+        if layers[i].touched is not none: on = layers[i].touched + 1 end
+        for each p in layers[i].places:
+            out[at] = math.round(p.x * s * 256)
+            out[at + 1] = math.round(p.y * s * 256)
+            out[at + 2] = math.round(p.s * 65536)
+            out[at + 3] = math.round(paint.part_of(p.o) * 65536)
+            for each k from 0 to 3: out[at + 4 + k] = math.round(p.box[k] * s * FINE) end
+            out[at + 8] = math.round(p.edge[0] * s * FINE)
+            out[at + 9] = math.round(p.edge[1] * s * FINE)
+            out[at + 10] = math.round(page.lean * 65536)
+            out[at + 11] = on
+            at += ROW
+        end
+    end
     return out
+end
+
+# Three numbers for each run of shapes: the first one, how many, and the place of their picture or -1.
+to runs_of(parts):
+    out = []
+    for each part in parts:
+        mine = part.runs
+        if mine is empty: mine = [0, part.many, -1] end
+        for each i from 0 to length of mine / 3 - 1:
+            first = part.first + mine[i * 3]
+            if mine[i * 3 + 1] is 0: continue end
+            if out is not empty and out[-1] is mine[i * 3 + 2] and out[-3] + out[-2] is first:
+                out[-2] = out[-2] + mine[i * 3 + 1]
+            else:
+                for each n in [first, mine[i * 3 + 1], mine[i * 3 + 2]]: out.add(n) end
+            end
+        end
+    end
+    return out
+end
+
+# All shapes of a frame as they lie in the card, for tests.
+to shapes(frame, page, shelf, seen = none):
+    out = []
+    kept = keep()
+    list = picture(kept, frame, page, shelf, seen).runs
+    for each part in kept.parts:
+        for each n in part.list: out.add(n) end
+    end
+    if seen is not none and length of list > 3: seen.runs = list end
+    return out
+end
+
+# The shapes of a layer, as if none of its groups had gone anywhere. Without `seen` (pictures.kv) a
+# picture is only its color.
+to made_of(layer, page, shelf, seen):
+    out = []
+    shown_ = []
+    version = -1
+    cut_off = layer.places.map(when(p): return false end)
+    s = page.sharp * FINE
+    fine = when(n): return math.round(n * s) end
+    if seen is not none: seen.runs = [] end
+    # Twelve numbers of the shape, its three colors, its kind and how much of it is there, its group,
+    # and what a finger has to touch for it.
+    add = when(list, item, kind, dim):
+        for each n in list: out.add(n) end
+        out.add(kind * 256 + math.round(255 * paint.part_of(dim)))
+        out.add(item.g)
+        if item.get("t") is none: out.add(0) else: out.add(item.t + 1) end
+    end
+    for each item in layer.items:
+        dim = item.get("dim", 1)
+        if dim <= 0: continue end
+        if far_away(item, layer.places[item.g], page):
+            cut_off[item.g] = true
+            continue
+        end
+        if item.k is "box" or item.k is "picture":
+            b = item.box
+            if b[2] <= 0 or b[3] <= 0: continue end
+            if item.k is "picture" and seen is not none:
+                p = pictures.of_file(seen, item.src, math.max(b[2], b[3]) * page.sharp)
+                version = seen.version
+                if p is not none:
+                    shown_.add(p)
+                    pictures.show_in(seen, length of out / NUMBERS, p.place)
+                    f = fitted(b, p, item.contain)
+                    cut = [0, 0]
+                    if not item.contain: cut = item.cut end
+                    add([fine(f[0]), fine(f[1]), fine(f[2]), fine(f[3]), fine(cut[0]), fine(cut[1]), fine(item.get("round", 0)), 0, f[4], f[5], f[6], f[7], 0, 0, 0], item, PICTURE, dim)
+                    continue
+                end
+                if item.contain: continue end
+            end
+            kind = BOX
+            fill = 0
+            thick = 0
+            line = 0
+            if item.fill is not none: fill = one(item.fill) else: kind = FRAME_ONLY end
+            if item.has("border"):
+                thick = fine(item.border[0])
+                line = one(item.border[1])
+            end
+            if item.has("shade"):
+                kind = SHADE_DOWN
+                if item.shade[0] is -2: kind = SHADE_RIGHT end
+                line = one(item.shade[1])
+                # How much of the first color there is: nothing where no color was given.
+                thick = FINE
+                if item.fill is none:
+                    fill = line
+                    thick = 0
+                end
+                add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], item, kind, dim)
+            else if kind is BOX or thick > 0:
+                add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], item, kind, dim)
+            end
+        else if item.k is "text" and letters.formed(item, page.sharp):
+            color = one(item.color)
+            set = letters.turned(shelf, item, page.sharp)
+            m = set.form.map(when(n): return math.round(n * 4096) end)
+            for each i from 0 to length of set.list / 3 - 1:
+                l = set.list[i * 3]
+                add([math.round(set.list[i * 3 + 1] * FINE), math.round(set.list[i * 3 + 2] * FINE), l.wide * FINE, l.high * FINE, m[0], m[1], m[2], m[3], l.x, l.y, 0, 0, color, 0, 0], item, LETTER, dim)
+            end
+        else if item.k is "text":
+            color = one(item.color)
+            set = letters.set_out(shelf, item, page.sharp)
+            for each i from 0 to length of set / 3 - 1:
+                l = set[i * 3]
+                add([set[i * 3 + 1] * FINE, set[i * 3 + 2] * FINE, l.wide * FINE, l.high * FINE, 0, 0, 0, 0, l.x, l.y, 0, 0, color, 0, 0], item, LETTER, dim)
+            end
+        else if item.k is "line":
+            pieces = paint.pieces(item)
+            for each p in pieces:
+                add([fine(p[0]), fine(p[1]), fine(p[2]), fine(p[3]), fine(p[4] * 2), fine(p[5] * 2), 0, 0, 0, 0, 0, 0, whole_of(p[6]), whole_of(p[7]), 0], item, LINE, dim)
+            end
+            # Room for all of it: what comes after it stays where it is while the line grows.
+            if item.has("part"): repeat length of item.points / 2 - 1 - length of pieces times: repeat NUMBERS times: out.add(0) end end end
+        else if item.k is "skin":
+            p = item.points
+            shown = none
+            far = 0
+            for each i from 2 to length of p - 1: far = math.max(far, math.abs(p[i] - p[i % 2])) end
+            if seen is not none:
+                shown = pictures.of_file(seen, item.src, far * page.sharp)
+                version = seen.version
+                if shown is not none: shown_.add(shown) end
+            end
+            # Until it is there, the plate has its color, or nothing.
+            if shown is none and item.fill is none: continue end
+            f = [0, 0, PARTS, PARTS]
+            if shown is not none: f = fitted([0, 0, item.room[0], item.room[1]], shown, false).slice(4) end
+            part = when(i): return [f[0] + math.round(f[2] * item.parts[i * 2]), f[1] + math.round(f[3] * item.parts[i * 2 + 1])] end
+            c = item.corners
+            for each t from 0 to length of c / 3 - 1:
+                a = c[t * 3]
+                b = c[t * 3 + 1]
+                d = c[t * 3 + 2]
+                if shown is none:
+                    plain = one(item.fill)
+                    add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, plain, plain, plain], item, CORNERS, dim)
+                else:
+                    u = part(a)
+                    v = part(b)
+                    w = part(d)
+                    pictures.show_in(seen, length of out / NUMBERS, shown.place)
+                    add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), u[0], u[1], v[0], v[1], w[0], w[1], 0, 0, 0], item, SKIN, dim)
+                end
+            end
+        else if item.k is "mesh":
+            p = item.points
+            if item.has("to"): p = paint.mixed(p, item.to, item.part) end
+            colors = item.colors.map(one)
+            c = item.corners
+            # shortcut: their edges are hard, until the card draws four samples for each dot (K5)
+            for each t from 0 to length of c / 3 - 1:
+                a = c[t * 3]
+                b = c[t * 3 + 1]
+                d = c[t * 3 + 2]
+                add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, colors[a], colors[b], colors[d]], item, CORNERS, dim)
+            end
+        end
+    end
+    stood = []
+    for each i from 0 to length of layer.places - 1:
+        p = layer.places[i]
+        if cut_off[i]: stood.add([p.y, p.s]) else: stood.add(none) end
+    end
+    runs = []
+    if seen is not none:
+        pictures.end_(seen, length of out / NUMBERS)
+        runs = seen.runs
+        seen.runs = []
+    end
+    return {list: out, runs: runs, shown: shown_, version: version, stood: stood}
+end
+
+# More than a page above or below the glass: then it waits until its group has come closer.
+to far_away(item, p, page):
+    top = 0
+    low = 0
+    if item.has("box"):
+        top = item.box[1]
+        low = top + item.box[3]
+    else if item.k is "text" and not item.has("form"):
+        top = item.y - item.size
+        low = item.y + item.size
+    else:
+        return false
+    end
+    return (top * p.s + p.y) * page.sharp > 2 * page.high or (low * p.s + p.y) * page.sharp < -page.high
 end
 
 # Where a picture stands in its box, and which part of it: all of it with room beside it
@@ -284,7 +574,7 @@ to fitted(b, p, contain):
     return [b[0], b[1], b[2], b[3], math.floor((PARTS - w) / 2), math.floor((PARTS - h) / 2), w, h]
 end
 
-to whole(c): return math.round(c[0]) * 65536 + math.round(c[1]) * 256 + math.round(c[2]) end
+to whole_of(c): return math.round(c[0]) * 65536 + math.round(c[1]) * 256 + math.round(c[2]) end
 
 test "a picture fills its box, or stands whole in it":
     p = {wide: 400, high: 200}
@@ -321,7 +611,8 @@ test "a page that slides needs no new letters":
     many = length of shelf.known.keys()
     for each i from 1 to 40: at(i * 1.37) end
     assert length of shelf.known.keys() is many
-    assert at(46)[NUMBERS] - first[NUMBERS] is math.round(46 * 2.625) * FINE
+    # Its shapes stay the same: the card moves them.
+    assert at(46) is first
 end
 
 test "a picture on a turned plate is pieces of it, and goes with its group":
@@ -337,5 +628,95 @@ test "a picture on a turned plate is pieces of it, and goes with its group":
     pictures.begin(seen)
     a = shapes(f, page, letters.shelf(), seen)
     assert length of a is 3 * NUMBERS and math.floor(a[NUMBERS + 15] / 256) is SKIN
-    assert a.slice(NUMBERS, NUMBERS + 12) is [15 * FINE, 0, 65 * FINE, 10 * FINE, 5 * FINE, 50 * FINE, PARTS / 4, 0, PARTS * 3 / 4, 0, PARTS / 4, PARTS]
+    assert a.slice(NUMBERS, NUMBERS + 12) is [10 * FINE, 0, 60 * FINE, 10 * FINE, 0, 50 * FINE, PARTS / 4, 0, PARTS * 3 / 4, 0, PARTS / 4, PARTS]
+end
+
+test "what only moves, fades or is touched sends no shape again":
+    page = paint.sheet(100, 100, 2, "#000000", 0.5)
+    shelf = letters.shelf()
+    at = when(y, o = 1): return {x: 3, y: y, s: 1, o: o, box: [0, 10, 50, 40], edge: [0, 50]} end
+    box = when(y, t): return {k: "box", g: 0, t: t, box: [0, y, 50, 20], cut: [0, 0], fill: "#ffffff"} end
+    items = [box(0, none), box(30, 0), box(230, 1)]
+    kept = keep()
+    a = when(place, touched = none): return {id: "a", items: items, places: [place], touched: touched} end
+    take_ = when(layers): return picture(kept, {layers: layers}, page, shelf) end
+    p = take_([a(at(0))])
+    # The ground and two boxes. The third one lies far below the glass.
+    assert p.whole and p.runs is [0, 3, -1] and length of p.news is 2 and p.count > 9
+    assert p.groups.slice(ROW) is [6 * 256, 0, 65536, 65536, 0, 320, 1600, 1280, 0, 1600, 32768, 0]
+    p = take_([a(at(-20, 0.5), 1)])
+    assert p.news is empty and not p.whole
+    assert p.groups.slice(ROW) is [6 * 256, -40 * 256, 65536, 32768, 0, 320, 1600, 1280, 0, 1600, 32768, 2]
+    # Another layer comes, behind what is there.
+    b = {id: "b", items: [box(5, none)], places: [at(0)], touched: none}
+    p = take_([a(at(-20)), b])
+    assert not p.whole and length of p.news is 1 and p.news[0][0] is 3 and p.news[0][1][16] is 2 and p.runs is [0, 4, -1]
+    # Only that one is left. A third one takes the row of the first.
+    p = take_([b])
+    assert p.news is empty and p.runs is [0, 1, -1, 3, 1, -1]
+    p = take_([b, {id: "c", items: [box(6, none)], places: [at(0)], touched: none}])
+    assert p.news[0][0] is 4 and p.news[0][1][16] is 1 and p.runs is [0, 1, -1, 3, 2, -1] and length of p.groups is 3 * ROW
+    # The first one is not there any more, and its shapes come again.
+    assert length of take_([a(at(0))]).news[0][1] is 2 * NUMBERS
+    # It has scrolled so far that its third box is needed.
+    assert length of take_([a(at(-100))]).news[0][1] is NUMBERS
+end
+
+test "pages come and go, and what the card is told is always what is there":
+    page = paint.sheet(100, 100, 1, "#000000", 0)
+    place = {x: 0, y: 0, s: 1, o: 1, box: EVERYWHERE.box, edge: EVERYWHERE.edge}
+    make = when(id, many):
+        out = {id: id, items: [], places: [], touched: none}
+        for each i from 1 to many:
+            out.items.add({k: "box", g: (i - 1) % 3, t: none, box: [0, 0, many, i], cut: [0, 0], fill: "#ffffff"})
+        end
+        repeat 3 times: out.places.add(place) end
+        return out
+    end
+    kept = keep()
+    card = []
+    wholes = 0
+    for each i from 1 to 60:
+        layers = [make("{i - 1}", (i - 1) * 7 % 50), make("{i}", i * 7 % 50), make(none, i % 4)]
+        p = picture(kept, {layers: layers}, page, letters.shelf())
+        if p.whole:
+            wholes += 1
+            card = []
+            repeat p.count * NUMBERS times: card.add(none) end
+        end
+        for each n in p.news:
+            for each k from 0 to length of n[1] - 1: card[n[0] * NUMBERS + k] = n[1][k] end
+        end
+        # What is drawn, in this order: how wide and how high, and nothing twice in the same row.
+        drawn = []
+        for each r from 0 to length of p.runs / 3 - 1:
+            for each k from p.runs[r * 3] to p.runs[r * 3] + p.runs[r * 3 + 1] - 1:
+                drawn.add([card[k * NUMBERS + 2] / FINE, card[k * NUMBERS + 3] / FINE])
+                assert p.groups[card[k * NUMBERS + 16] * ROW + 3] is 65536
+            end
+        end
+        wanted = [[100, 100]]
+        for each l in layers:
+            for each item in l.items: wanted.add([item.box[2], item.box[3]]) end
+        end
+        assert drawn is wanted
+    end
+    assert wholes > 1 and wholes < 30 and length of kept.parts < 30
+end
+
+test "of a layer that is made anew only what is another one is sent":
+    page = paint.sheet(100, 100, 1, "#000000", 0)
+    kept = keep()
+    bring = when(widths):
+        items = widths.map(when(w): return {k: "box", g: 0, t: none, box: [0, 0, w, 9], cut: [0, 0], fill: "#ffffff"} end)
+        return picture(kept, {items: items, groups: [{up: -1}]}, page, letters.shelf())
+    end
+    assert bring([1, 2, 3, 4]).whole
+    assert bring([1, 2, 3, 4]).news is empty
+    p = bring([1, 2, 7, 4])
+    assert length of p.news is 1 and p.news[0][0] is 3 and length of p.news[0][1] is NUMBERS and p.news[0][1][2] is 7 * FINE
+    # Two fewer: nothing is drawn where the others were.
+    assert bring([1, 2]).runs is [0, 3, -1]
+    p = bring([1, 2, 7, 4, 5])
+    assert p.news[0][1].slice(2 * NUMBERS, 2 * NUMBERS + 4) is [0, 0, 5 * FINE, 9 * FINE] and p.runs is [0, 6, -1]
 end

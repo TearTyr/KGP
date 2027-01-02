@@ -357,7 +357,7 @@ to dim_of(layer, item, page):
 end
 
 # The item where its group is now. Words move by whole dots, so that no letter has to be drawn anew on
-# its way: each would be needed at four places between two dots.
+# its way: each would be needed at four places between two dots. gpu.kv does the same on the card.
 to moved(item, p, sharp):
     if p.x is 0 and p.y is 0 and p.s is 1: return item end
     out = {}
@@ -373,7 +373,7 @@ to moved(item, p, sharp):
         end
     else if item.k is "text":
         out.x = item.x * s + by_dots(p.x, s, sharp)
-        out.y = item.y * s + p.y
+        out.y = item.y * s + by_dots(p.y, s, sharp)
         if s is not 1: out.form = item.get("form", [1, 0, 0, 1]).map(when(n): return n * s end) end
     else:
         for each name in ["points", "to"]:

@@ -645,7 +645,7 @@ test "a camera on a null, and a cut to another one":
     f = film([
         camera("one").under("rig").place([200, 200]).lasts(0, 500), camera("two").place([210, 200]).lasts(500), null("rig").place([[0, [0, 0]], [100, [50, 0], "even"]]),
         layer("a", DOT).place([200, 200])
-    ], 400, 400)
+        ], 400, 400)
     assert near_to(f.picture(0)[0].points, [200, 200, 210, 200])
     assert near_to(f.picture(100)[0].points, [150, 200, 160, 200])
     assert near_to(f.picture(600)[0].points, [190, 200, 200, 200])

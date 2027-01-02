@@ -534,8 +534,8 @@ Each has a default, so nothing waits. Change any of them.
 
 **Decided while building, and different from sections 3 and 4:**
 
-- **Kravo works out every picture.** There are no slots that the painter moves by itself. One picture of the first app takes 0.6 ms on one Xeon core, 99 of 100 stay under 1.7 ms, and the program needs 14 MB, the same after 20,000 pictures. So any movement that can be written in Kravo works, and the phone's side stays small. If the phone shows pauses, slots come back.
-- **Pictures cross as text** (base64, about 28 KB each), so L2 has to wait until it is measured to matter.
+- **Kravo works out every picture.** There were no slots that the painter moves by itself; since 2 January 2027 there are, see "Pages that change" below. One picture of the first app takes 0.6 ms on one Xeon core, 99 of 100 stay under 1.7 ms, and the program needs 14 MB, the same after 20,000 pictures. So any movement that can be written in Kravo works, and the phone's side stays small. If the phone shows pauses, slots come back.
+- **Pictures cross as text** (base64). It did matter: a page of DrawnDay was 100 KB with each picture. Now about 3 KB cross while something moves.
 - **The two programs for the graphics card are still written in the driver's language** (`gpu.kv`), until L11. That is the one exception to "only Kravo".
 - **L1** (packed lists) moved to K13.
 
@@ -585,5 +585,16 @@ It gives plain items for `ui.art`, so a scene can lie in any page, and the card 
 **DrawnDay runs on this surface** (`native/` in its repository, 1 January 2027): home, month, week, best, one drawing, settings, the photo, reminders, copies, backup and restore are the same Kravo code as in the released app, without a page, and without JavaScript. It is a second app beside the released one. It has the new look: Instrument Sans, lines and brackets, a switch for motion graphics, each way with a small line that says what it does, and a page of its own for a turned phone. A check on Android's own phone presses, turns, types, chooses a photo, and brings a deleted diary back from a backup. **Missing there:** the studio (K13, K14), moving the corners of a photo (K15), brush files, the notice of a newer version, and a screen reader (K10). It changes over when nothing is missing. **Nobody has tried it on a real phone.**
 
 **Words that move keep to whole dots** (2 January 2027). Each letter was kept at four places between two dots, so a page that slid in needed every letter four times; on a page with much text the card for letters ran over and was filled anew with each picture. On one Xeon core, settings coming in took 19 ms of program time in the middle and 46 ms at most; now 2.3 ms and 17 ms.
+
+**Pages that change** (2 January 2027, after the owner found switching slow). Each picture of a movement sent every shape of both pages anew. Now the card keeps the shapes (`gpu.kv`, "what the card keeps"), each with the number of its group, and a picture is a small table of the groups: place, size, strength, edges, and what a finger is on. A new page is added behind what is there, once. A line that draws itself has room for all of it from the start. While nothing moves, the app names the pages that may come next, and their letters are made and sent a few at a time (`soon` of `surface.kv`, `look_ahead` in DrawnDay). Measured with DrawnDay's pages on one Xeon core, from home to the diary:
+
+| | Before | Now |
+|---|---|---|
+| One picture on the way, in the program | 2.0 ms | 0.4 to 0.6 ms |
+| What crosses for it | 100 KB | 2.7 to 3.8 KB |
+| What crosses for the whole way | 3.2 MB | 0.19 MB |
+| The first picture of a page that was never seen | 11 to 36 ms | 2.4 ms |
+
+What comes out was compared with the way before: pages at rest are the same, apart from the JPEG they were kept in. Words keep to whole dots downward too now, which moved one list in `tests/moments.png` by one dot. This needs the Kravo whose host takes the new `draw`. **Not done:** a page in which a line grows is still worked out in full for each picture, though little of it crosses; nobody has tried it on a real phone.
 
 **Next:** the engine of the studio (L1, then K13): packed numbers in Kravo (`bytes(n)`, which the owner allowed on 2 January 2027), tiles, layers, the released app's brushes, undo. **Needed from the owner:** `Drawnday-next.apk` with its opening tried on the phone: whether they are smooth, and whether the new look is right.

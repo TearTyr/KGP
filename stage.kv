@@ -57,6 +57,7 @@ model Stage:
     away = 0                # how far those that step aside have gone
     back_at = -FREE
     stepped = 0
+    taken = 0               # how many frames there were
     breath = 0              # how long what drifts has been on its way
     pace = 0                # how fast it goes now: 1 is all of it, 0 stands still
     awake = 0               # until when it goes on
@@ -72,6 +73,8 @@ model Stage:
     # --- a new frame ---
 
     to take(next, time):
+        self.taken += 1
+        next.id = "frame {self.taken}"
         if next.has("motions"): self.motions = next.motions end
         before = self.frame
         self.awake = math.max(self.awake, time + AWAKE_MS)
@@ -91,7 +94,7 @@ model Stage:
             if g.has("enter") and was is none:
                 how = self.motions[g.enter[0]]
                 # A page comes in over the one before it.
-                if before is not none and (how.has("cut") or how.has("under")): self.old = {over: false, frame: before, items: self.lines(before)} end
+                if before is not none and (how.has("cut") or how.has("under")): self.old = {over: false, id: self.id_of(before, " as it was {self.taken}"), frame: before, items: self.lines(before)} end
                 more = {}
                 if how.has("grow"): more.box = self.last_touch end
                 self.start(g.key, g.enter[0], time + g.enter[1], more)
@@ -103,7 +106,7 @@ model Stage:
                 g = before.groups[i]
                 # What goes lies over the new frame until it is gone.
                 if g.has("leave") and not stays.has(g.key) and self.old is none and not self.calm:
-                    self.old = {over: true, frame: before, items: self.lines(before).slice(g.first, g.last), key: "leaves " + g.key, group: i}
+                    self.old = {over: true, id: "{self.taken} leaves {g.key}", frame: before, items: self.lines(before).slice(g.first, g.last), key: "leaves " + g.key, group: i}
                     self.start(self.old.key, g.leave, time)
                 end
             end
@@ -152,6 +155,15 @@ model Stage:
             if not there.has(key): self.parts.remove(key) end
         end
         self.moves = self.moves.filter(when(m): return not m.has("line") or there.has(m.line) end)
+    end
+
+    # What gpu.kv knows the items of a frame by: the same as long as all of them are the same, and
+    # `else_` while a line is on its way.
+    to id_of(frame, else_):
+        for each m in self.moves:
+            if m.has("line"): return ui.pick(else_ is none, none, "{frame.id}{else_}") end
+        end
+        return frame.id
     end
 
     # The items of a frame, with as much of each line as there is now.
@@ -289,13 +301,13 @@ model Stage:
         end
         self.moving = self.moves is not empty or self.fling is not none or stepping
         layers = []
-        if old is not none and not old.over: layers.add({items: old.items, places: self.stand(old.frame, time, BEFORE), touched: none}) end
+        if old is not none and not old.over: layers.add({id: old.id, items: old.items, places: self.stand(old.frame, time, BEFORE), touched: none}) end
         on = none
         for each i from 0 to length of self.frame.taps - 1:
             if self.frame.taps[i].id is self.touched: on = i end
         end
-        layers.add({items: self.lines(self.frame), places: self.stand(self.frame, time), touched: on})
-        if old is not none and old.over: layers.add({items: old.items, places: self.stand(old.frame, time, old.group), touched: none}) end
+        layers.add({id: self.id_of(self.frame, none), slot: self.frame.id, items: self.lines(self.frame), places: self.stand(self.frame, time), touched: on})
+        if old is not none and old.over: layers.add({id: old.id, items: old.items, places: self.stand(old.frame, time, old.group), touched: none}) end
         running = self.blades(time)
         if running is not empty:
             layers.add({items: running, places: [{x: 0, y: 0, s: 1, o: 1, box: [-FREE, -FREE, FREE, FREE], edge: [-FREE, FREE]}], touched: none})

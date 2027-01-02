@@ -55,14 +55,15 @@ use "./pictures.kv"
 use "./wire.kv"
 use "./effects.kv"
 
-const READY_MS = 3                      # so long is worked with each picture for what comes soon
+const READY_MS = 3                      # so long is worked with each picture for what comes soon,
+const RESTING_MS = 8                    # and so long while nothing moves
 const LOOKS = 32                        # as many effects as the phone keeps
 const TOOLS = ["finger", "finger", "pen", "mouse", "eraser"]
 const WHAT = ["down", "up", "moves", "taken", "", "down", "up"]
 
 to fresh():
     return {
-        page: none, shelf: letters.shelf(), seen: pictures.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0,
+        page: none, kept: gpu.keep(), shelf: letters.shelf(), seen: pictures.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0,
         phone: none, looks: {}, soon: [], edges: [0, 0, 0, 0], dark: false, bars: "", first: -1, away: false
     }
 end
@@ -107,6 +108,7 @@ to begin(app, now, m):
     # When the phone is only turned, all that was sent is still over there.
     if m[6] is 0 or before is none:
         letters.clear(now.shelf)
+        now.kept = gpu.keep()
         pictures.clear(now.seen, now.time)
         now.looks = {}
         now.bars = ""
@@ -244,17 +246,20 @@ to show_(app, now):
     now.page.ground = p.ground
     for each file in p.get("forget", []): pictures.forget(now.seen, file) end
     pictures.begin(now.seen)
-    list = gpu.shapes(p.frame, now.page, now.shelf, now.seen)
+    made = gpu.picture(now.kept, p.frame, now.page, now.shelf, now.seen)
     if now.shelf.full:
         letters.clear(now.shelf)
+        now.kept = gpu.keep()
         pictures.begin(now.seen)
-        list = gpu.shapes(p.frame, now.page, now.shelf, now.seen)
+        made = gpu.picture(now.kept, p.frame, now.page, now.shelf, now.seen)
     end
     for each o in now.seen.orders: print "gpu {json.stringify(o)}" end
     now.seen.orders = []
     for each l in now.shelf.fresh:
         o = letters.order(l)
         print "gpu [\"letters\",{o[0]},{o[1]},{o[2]},{o[3]},\"{wire.bytes(o[4])}\"]"
+        # The card has it now; here only its place is needed.
+        l.dots = []
     end
     now.shelf.fresh = []
     bars = p.get("bars", now.bars)
@@ -273,17 +278,26 @@ to show_(app, now):
         for each s in e: steps.add(step(now, s)) end
     end
     if length of steps > effects.MOST: raise "{length of steps} steps of effects in one picture, and {effects.MOST} are possible" end
-    print "gpu [\"draw\",{length of list / gpu.NUMBERS},\"{wire.numbers(list)}\",{json.stringify(steps)},{json.stringify(now.seen.runs)}]"
+    news = []
+    for each n in made.news:
+        news.add("{n[0]}")
+        news.add("\"{wire.numbers(n[1])}\"")
+    end
+    print "gpu [\"draw\",{made.count},{made.whole},[{news.join(",")}],\"{wire.numbers(made.groups)}\",{json.stringify(steps)},{json.stringify(made.runs)}]"
     now.waiting = true
     now.work = sys.monotonic_ms() - begun
     if p.has("soon"): now.soon = p.soon end
     ready(now)
+    # Letters go over a few at a time, and not with the first picture that needs them.
+    if not now.moving and (now.soon is not empty or now.shelf.fresh is not empty): print "gpu [\"wake\",30]" end
 end
 
 # While the card draws: letters and pictures that come soon.
 to ready(now):
     begun = sys.monotonic_ms()
-    while now.soon is not empty and sys.monotonic_ms() - begun < READY_MS:
+    most = READY_MS
+    if not now.moving: most = RESTING_MS end
+    while now.soon is not empty and sys.monotonic_ms() - begun < most:
         item = now.soon[0]
         now.soon = now.soon.slice(1)
         if item.k is "text":

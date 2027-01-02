@@ -153,11 +153,18 @@ test "a page on its way is drawn where the stage has it, on the processor and on
     p = s.picture(50)
     # Half of the way: five points lower, and three quarters of it there.
     assert [at(p, 5, 5), at(p, 25, 14), at(p, 25, 15), at(p, 25, 24), at(p, 25, 25)] is [255, 0, 191, 191, 0]
-    # The ground, and the two. Four numbers of the box of the second, and how much of it is there.
+    # The ground, and the two. Four numbers of the box of the second, and how far its group still has
+    # to go and how much of it is there.
+    kept = gpu.keep()
+    made = gpu.picture(kept, p, page, letters.shelf())
     list = gpu.shapes(p, page, letters.shelf())
     assert length of list is 3 * gpu.NUMBERS
     n = 2 * gpu.NUMBERS
-    assert list.slice(n, n + 4) is [20, 15, 10, 10].map(when(v): return v * gpu.FINE end) and list[n + 15] % 256 is 191
+    assert list.slice(n, n + 4) is [20, 10, 10, 10].map(when(v): return v * gpu.FINE end)
+    row = list[n + 16] * gpu.ROW
+    assert made.groups.slice(row, row + 4) is [0, 5 * 256, 65536, 49152]
+    # Further on its way it sends no shape again.
+    assert gpu.picture(kept, s.picture(70), page, letters.shelf()).news is empty
 
     # The first one goes, and something comes out of a smaller place.
     s.last_touch = [0, 20, 5, 5]

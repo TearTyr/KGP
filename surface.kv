@@ -8,7 +8,9 @@
 #       draw: when(time, work): return {frame, ground, moving, effects, bars} end,
 #                                                      `work`: what the last one took; effects.kv
 #                                                      `bars`: "dark" or "light" symbols in Android's bars;
-#                                                      `forget`: pictures whose files have changed
+#                                                      `forget`: pictures whose files have changed;
+#                                                      `soon`: items that will be seen soon. Their letters
+#                                                      and pictures are made ready, a few with each picture
 #       back: when(): return true end,                 true leaves the app
 #   and, for an app that wants them:
 #       fingers: when(what, which, all): ... end,      "down", "up", "moves" or "taken"; `which` is the
@@ -53,6 +55,7 @@ use "./pictures.kv"
 use "./wire.kv"
 use "./effects.kv"
 
+const READY_MS = 3                      # so long is worked with each picture for what comes soon
 const LOOKS = 32                        # as many effects as the phone keeps
 const TOOLS = ["finger", "finger", "pen", "mouse", "eraser"]
 const WHAT = ["down", "up", "moves", "taken", "", "down", "up"]
@@ -60,12 +63,13 @@ const WHAT = ["down", "up", "moves", "taken", "", "down", "up"]
 to fresh():
     return {
         page: none, shelf: letters.shelf(), seen: pictures.shelf(), time: 0, moving: false, waiting: false, changed: false, work: 0,
-        phone: none, looks: {}, edges: [0, 0, 0, 0], dark: false, bars: "", first: -1, away: false
+        phone: none, looks: {}, soon: [], edges: [0, 0, 0, 0], dark: false, bars: "", first: -1, away: false
     }
 end
 
 to run(app):
     now = fresh()
+    ui.SCREEN.kern = letters.kern_of(now.shelf)
     now.seen.folder = app.get("folder")
     if now.seen.folder is none: now.seen.folder = "" end
     while true:
@@ -248,7 +252,10 @@ to show_(app, now):
     end
     for each o in now.seen.orders: print "gpu {json.stringify(o)}" end
     now.seen.orders = []
-    for each l in now.shelf.fresh: print "gpu [\"letters\",{l.x},{l.y},{l.wide},{l.high},\"{wire.bytes(l.dots)}\"]" end
+    for each l in now.shelf.fresh:
+        o = letters.order(l)
+        print "gpu [\"letters\",{o[0]},{o[1]},{o[2]},{o[3]},\"{wire.bytes(o[4])}\"]"
+    end
     now.shelf.fresh = []
     bars = p.get("bars", now.bars)
     if bars is not now.bars:
@@ -269,6 +276,23 @@ to show_(app, now):
     print "gpu [\"draw\",{length of list / gpu.NUMBERS},\"{wire.numbers(list)}\",{json.stringify(steps)},{json.stringify(now.seen.runs)}]"
     now.waiting = true
     now.work = sys.monotonic_ms() - begun
+    if p.has("soon"): now.soon = p.soon end
+    ready(now)
+end
+
+# While the card draws: letters and pictures that come soon.
+to ready(now):
+    begun = sys.monotonic_ms()
+    while now.soon is not empty and sys.monotonic_ms() - begun < READY_MS:
+        item = now.soon[0]
+        now.soon = now.soon.slice(1)
+        if item.k is "text":
+            if letters.formed(item, now.page.sharp): letters.turned(now.shelf, item, now.page.sharp) else: letters.set_out(now.shelf, item, now.page.sharp) end
+        else if item.k is "picture":
+            pictures.of_file(now.seen, item.src, math.max(item.box[2], item.box[3]) * now.page.sharp)
+        end
+        # A line is known by all that it holds, so nothing of this is made twice.
+    end
 end
 
 # One step of an effect: its number over there, how much smaller, and eight numbers in
@@ -328,13 +352,13 @@ end
 
 test "nothing is drawn for nobody, and it is told when the app is seen again":
     now = fresh()
-    told = []
-    app = {away: when(): told.add("away") end, here: when(time): told.add(time) end}
+    heard = []
+    app = {away: when(): heard.add("away") end, here: when(time): heard.add(time) end}
     now.waiting = true
     away(app, now)
     assert now.away
     here(app, now, ["here", 90])
-    assert not now.away and not now.waiting and now.changed and told is ["away", 90]
+    assert not now.away and not now.waiting and now.changed and heard is ["away", 90]
 end
 
 test "the day is that of the clock on the wall":

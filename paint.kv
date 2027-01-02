@@ -195,7 +195,47 @@ to stroke(page, w, item, dim):
     end
 end
 
+# Letters that are turned or stretched: for each dot, what of the letter would lie there.
+to turned(page, w, item, dim, shelf):
+    color = rgb(item.color)
+    set = letters.turned(shelf, item, page.sharp)
+    m = set.form
+    whole = m[0] * m[3] - m[1] * m[2]
+    if math.abs(whole) < 0.0001: return none end
+    larger = math.sqrt(math.min(m[0] * m[0] + m[2] * m[2], m[1] * m[1] + m[3] * m[3]))
+    for each i from 0 to length of set.list / 3 - 1:
+        l = set.list[i * 3]
+        x0 = set.list[i * 3 + 1]
+        y0 = set.list[i * 3 + 2]
+        xs = [0, l.wide * m[0], l.high * m[1], l.wide * m[0] + l.high * m[1]]
+        ys = [0, l.wide * m[2], l.high * m[3], l.wide * m[2] + l.high * m[3]]
+        for each y from math.max(0, math.floor(y0 + math.min(least(ys), ys[3])) - 1) to math.min(page.high - 1, math.ceil(y0 + math.max(most(ys), ys[3])) + 1):
+            for each x from math.max(0, math.floor(x0 + math.min(least(xs), xs[3])) - 1) to math.min(page.wide - 1, math.ceil(x0 + math.max(most(xs), xs[3])) + 1):
+                dx = x + 0.5 - x0
+                dy = y + 0.5 - y0
+                there = between(l, (dx * m[3] - dy * m[1]) / whole - 0.5, (dy * m[0] - dx * m[2]) / whole - 0.5) / 255
+                if larger > 1.02: there = part_of((there - 0.5) * larger + 0.5) end
+                if there > 0: lay(page, y * page.wide + x, color, there * dim * seen(page, w, (x + 0.5) / page.sharp, (y + 0.5) / page.sharp)) end
+            end
+        end
+    end
+end
+
+# How much of a letter is there between four of its dots.
+to between(l, x, y):
+    left = math.floor(x)
+    top = math.floor(y)
+    sum = 0
+    for each k from 0 to 3:
+        a = left + k % 2
+        b = top + math.floor(k / 2)
+        if a >= 0 and b >= 0 and a < l.wide and b < l.high: sum += l.dots[b * l.wide + a] * (1 - math.abs(x - a)) * (1 - math.abs(y - b)) end
+    end
+    return sum
+end
+
 to words(page, w, item, dim, shelf):
+    if letters.formed(item, page.sharp): return turned(page, w, item, dim, shelf) end
     set = letters.set_out(shelf, item, page.sharp)
     color = rgb(item.color)
     for each i from 0 to length of set / 3 - 1:
@@ -305,7 +345,7 @@ to dim_of(layer, item, page):
         top = item.box[1] * p.s + p.y
         if top > p.box[3] + 1 or top + item.box[3] * p.s < p.box[1] - 1: return 0 end
         if top * page.sharp > page.high + 1 or (top + item.box[3] * p.s) * page.sharp < -1: return 0 end
-    else if item.k is "text":
+    else if item.k is "text" and not item.has("form"):
         line = item.y * p.s + p.y
         size = item.size * p.s
         if line - size > p.box[3] + 1 or line + size < p.box[1] - 1: return 0 end
@@ -316,10 +356,9 @@ to dim_of(layer, item, page):
     return dim
 end
 
-# The item where its group is now.
-# shortcut: letters are drawn anew for each size that they pass through, until an app lets
-# something with words in it grow
-to moved(item, p):
+# The item where its group is now. Words move by whole dots, so that no letter has to be drawn anew on
+# its way: each would be needed at four places between two dots.
+to moved(item, p, sharp):
     if p.x is 0 and p.y is 0 and p.s is 1: return item end
     out = {}
     for each name in item: out[name] = item[name] end
@@ -333,10 +372,9 @@ to moved(item, p):
             if item.has("border"): out.border = [item.border[0] * s, item.border[1]] end
         end
     else if item.k is "text":
-        out.x = item.x * s + p.x
+        out.x = item.x * s + by_dots(p.x, s, sharp)
         out.y = item.y * s + p.y
-        out.size = item.size * s
-        out.space = item.space * s
+        if s is not 1: out.form = item.get("form", [1, 0, 0, 1]).map(when(n): return n * s end) end
     else:
         for each name in ["points", "to"]:
             if item.has(name):
@@ -355,11 +393,16 @@ to moved(item, p):
     return out
 end
 
+to by_dots(x, s, sharp):
+    if s is not 1: return x end
+    return math.round(x * sharp) / sharp
+end
+
 to one(page, layer, item, shelf):
     w = layer.places[item.g]
     dim = dim_of(layer, item, page)
     if dim <= 0: return none end
-    item = moved(item, w)
+    item = moved(item, w, page.sharp)
     match item.k:
         "box" -> box(page, w, item, dim)
         "line" -> stroke(page, w, item, dim)

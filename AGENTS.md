@@ -12,3 +12,4 @@ Read this, then [docs/PLAN.md](docs/PLAN.md), then only the files that your pack
 8. **Commits are the owner's:** author and committer are TearTyr. No co-author lines, no links to or names of AI tools.
 9. Never commit keys, drawings, or brushes that belong to others.
 10. At the top of a `.kv` file stand only constants and functions. State lives in models.
+11. **No value may have the name of a function of its file, or `text`,** in a function or a test. Kravo then overwrites the function, for everybody, until the program ends.

@@ -57,6 +57,12 @@ void main() \{
     v_at = vec2(mix(-half_, far + half_, corner.x), mix(-half_, half_, corner.y));
     v_dot = a + along * v_at.x + side * v_at.y;
     v_size = vec4(0, 0, far, 0);
+  \} else if (v_kind == 1. && a_form != vec4(0)) \{
+    // A letter that is turned or stretched, with half a dot around it for its edges.
+    vec4 m = a_form / 4096.;
+    v_at = mix(vec2(-.5), v_size.zw + .5, corner);
+    v_dot = v_size.xy + vec2(dot(m.xy, v_at), dot(m.zw, v_at));
+    v_part = a_part.xy + v_at;
   \} else \{
     vec2 more = vec2(v_kind == 1. ? 0. : 1.);
     v_at = mix(-more, v_size.zw + more, corner);
@@ -92,6 +98,9 @@ void main() \{
   vec2 right = dFdx(v_part), down = dFdy(v_part);
   if (v_kind == 1.) \{
     there = texture(u_letters, v_part / vec2(textureSize(u_letters, 0))).r;
+    // What is drawn larger than it was made gets its sharp edges back.
+    float larger = 1. / max(max(length(right), length(down)), .001);
+    if (larger > 1.02) there = clamp((there - .5) * larger + .5, 0., 1.);
   \} else if (v_kind == 2.) \{
     float t = clamp(v_at.x / max(v_size.z, .001), 0., 1.);
     there = part(mix(v_form.x, v_form.y, t) / 2. - length(vec2(v_at.x - clamp(v_at.x, 0., v_size.z), v_at.y)));
@@ -148,7 +157,7 @@ to shapes(frame, page, shelf, seen = none):
         for each item in layer.items:
             dim = paint.dim_of(layer, item, page)
             if dim <= 0: continue end
-            item = paint.moved(item, layer.places[item.g])
+            item = paint.moved(item, layer.places[item.g], page.sharp)
             if item.k is "box" or item.k is "picture":
                 b = item.box
                 if b[2] <= 0 or b[3] <= 0: continue end
@@ -186,6 +195,14 @@ to shapes(frame, page, shelf, seen = none):
                     add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], clips[item.g], kind, dim)
                 else if kind is BOX or thick > 0:
                     add([fine(b[0]), fine(b[1]), fine(b[2]), fine(b[3]), fine(item.cut[0]), fine(item.cut[1]), fine(item.get("round", 0)), thick, 0, 0, 0, 0, fill, line, 0], clips[item.g], kind, dim)
+                end
+            else if item.k is "text" and letters.formed(item, page.sharp):
+                color = one(item.color)
+                set = letters.turned(shelf, item, page.sharp)
+                m = set.form.map(when(n): return math.round(n * 4096) end)
+                for each i from 0 to length of set.list / 3 - 1:
+                    l = set.list[i * 3]
+                    add([math.round(set.list[i * 3 + 1] * FINE), math.round(set.list[i * 3 + 2] * FINE), l.wide * FINE, l.high * FINE, m[0], m[1], m[2], m[3], l.x, l.y, 0, 0, color, 0, 0], clips[item.g], LETTER, dim)
                 end
             else if item.k is "text":
                 color = one(item.color)
@@ -255,4 +272,19 @@ test "a picture is its color until it is there, and then a shape in a run of its
     a = shapes(f, page, letters.shelf(), seen)
     assert length of a is 3 * NUMBERS and seen.runs is [0, 1, -1, 1, 2, 0]
     assert math.floor(a[NUMBERS + 15] / 256) is PICTURE
+end
+
+test "a page that slides needs no new letters":
+    shelf = letters.shelf()
+    page = paint.sheet(200, 100, 2.625, "#000000", 0.4663)
+    title = {k: "text", g: 0, t: none, x: 10.3, y: 40, words: "Settings", font: "regular", size: 15, space: 0, color: "#ffffff"}
+    at = when(x):
+        place = {x: x, y: 0, s: 1, o: 1, box: EVERYWHERE.box, edge: EVERYWHERE.edge}
+        return shapes({layers: [{items: [title], places: [place], touched: none}]}, page, shelf)
+    end
+    first = at(0)
+    many = length of shelf.known.keys()
+    for each i from 1 to 40: at(i * 1.37) end
+    assert length of shelf.known.keys() is many
+    assert at(46)[NUMBERS] - first[NUMBERS] is math.round(46 * 2.625) * FINE
 end

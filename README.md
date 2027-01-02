@@ -3,7 +3,7 @@
 Screens, motion graphics and drawing for [Kravo](https://github.com/TearTyr/Kravo), written in Kravo and nothing else.
 One program becomes an Android app or a Windows EXE, with no HTML, CSS or JavaScript, no Kotlin and no game engine. Its model is GPUI, which draws the editor Zed.
 
-**Status, 1 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. [examples/pages](examples/pages/main.kv) is an app of pages: a list that a finger moves, and pages that come and go. [examples/intro](examples/intro/scene.kv) is a draft of the intro of Drawnday: a thread winds into the name, blades and light rush out of a tunnel, and it ends in a menu of light words. Nobody has run them on a real phone yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
+**Status, 2 January 2027: it draws.** [examples/first](examples/first/main.kv) is an Android app with no web page in it: shapes, letters, movement and touch, all from Kravo. [examples/pages](examples/pages/main.kv) is an app of pages: a list that a finger moves, and pages that come and go. DrawnDay's own pages and its opening run on it too. None of it has been tried on a real phone by its makers yet. The whole plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## What it is for
 
@@ -40,8 +40,7 @@ With the `kravo` and the `apk` (from `android/apk.kv`) of the version that [ci.y
 apk key kgp.key                                                # once; never commit it
 apk build examples/first --key kgp.key --kravo ./kravo -o KGP.apk
 apk build examples/pages --key kgp.key --kravo ./kravo -o pages.apk
-apk build examples/intro --key kgp.key --kravo ./kravo -o intro.apk
-for f in ui pen font motion stage effects wire examples/intro/scene tests/layout tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
+for f in ui surface pictures gpu font letters motion stage effects wire tests/layout tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
 ```
 
 | File | What it does |
@@ -51,7 +50,7 @@ for f in ui pen font motion stage effects wire examples/intro/scene tests/layout
 | `stage.kv` | What moves between two frames, and what a finger does: pages, blades, lists, presses, sliders |
 | `effects.kv` | Glow, blur, color split, water and your own, over the whole picture |
 | `font.kv`, `letters.kv` | Reads fonts, draws letters |
-| `pen.kv` | A thin font of our own as lines of a pen |
+| `fonts.kv`, `metrics.kv` | Instrument Sans in four weights, and how wide its letters are. Its license is in `fonts-LICENSE.txt` |
 | `paint.kv`, `png.kv` | Draws a frame without a graphics card, into a file |
 | `pictures.kv` | Which drawings and photos the graphics card keeps |
 | `gpu.kv`, `surface.kv`, `wire.kv` | Draws a frame on the phone's graphics card, and hears the finger |

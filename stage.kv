@@ -31,6 +31,9 @@ const SLIP = 9              # a finger that moved less has pressed
 const ASIDE = 0.9           # how much of what steps aside is gone
 const ASIDE_MS = 160
 const BACK_MS = 250         # so long after the finger has gone it comes back
+const BREATH_MS = 90        # from one picture to the next while there is nothing but a slow drift
+const AWAKE_MS = 20000      # so long after the last touch or new frame it goes on
+const TIRED_MS = 4000       # and so long it takes to come to rest
 
 model Stage:
     wide = 400
@@ -54,6 +57,11 @@ model Stage:
     away = 0                # how far those that step aside have gone
     back_at = -FREE
     stepped = 0
+    breath = 0              # how long what drifts has been on its way
+    pace = 0                # how fast it goes now: 1 is all of it, 0 stands still
+    awake = 0               # until when it goes on
+    breathed = 0
+    breathing = false       # true: another picture is needed, but not soon
 
     to size(wide, high, lean):
         self.wide = wide
@@ -66,6 +74,7 @@ model Stage:
     to take(next, time):
         if next.has("motions"): self.motions = next.motions end
         before = self.frame
+        self.awake = math.max(self.awake, time + AWAKE_MS)
         was_there = {}
         if before is not none:
             for each g in before.groups: was_there[g.key] = g end
@@ -104,6 +113,15 @@ model Stage:
         self.moves = self.moves.filter(when(m): return m.has("line") or stays.has(m.key) or m.key.starts_with("leaves ") end)
         self.frame = next
         self.moving = true
+    end
+
+    # Everything comes once more, as if nothing had been there.
+    to again(time):
+        f = self.frame
+        self.frame = none
+        self.moves = []
+        self.parts = {}
+        self.take(f, time)
     end
 
     to start(key, motion, from, more = {}):
@@ -180,6 +198,15 @@ model Stage:
             slip = 0
             if m is not none or i is leaving: slip = self.move_group(g, p, m, time, i is leaving) end
             if g.has("aside"): p.o *= 1 - ASIDE * self.away end
+            if g.has("drift") and self.breath > 0:
+                d = g.drift
+                turn = self.breath / d[3] * 2 * math.PI
+                # It grows around its middle.
+                s = d[2] * math.sin(turn * 0.8)
+                p.x += (d[0] * math.sin(turn) - (g.box[0] + g.box[2] / 2) * s) * p.s
+                p.y += (d[1] * math.sin(turn * 0.7) - (g.box[1] + g.box[3] / 2) * s) * p.s
+                p.s *= 1 + s
+            end
             if g.has("mask"):
                 at = p.x + p.y * self.lean + slip
                 p.edge[0] = math.max(p.edge[0], g.mask[0] * p.s + at)
@@ -252,6 +279,7 @@ model Stage:
         end
         self.moves = self.moves.filter(when(m): return time < m.until end)
         self.glide(time)
+        self.breathe(time)
         stepping = self.step_aside(time)
         old = self.old
         if old is not none:
@@ -273,6 +301,20 @@ model Stage:
             layers.add({items: running, places: [{x: 0, y: 0, s: 1, o: 1, box: [-FREE, -FREE, FREE, FREE], edge: [-FREE, FREE]}], touched: none})
         end
         return {layers: layers}
+    end
+
+    # What drifts begins and ends so slowly that nobody sees when, and rests when nobody touches the
+    # phone: then nothing runs.
+    to breathe(time):
+        ms = math.clamp(time - self.breathed, 0, 2 * BREATH_MS)
+        self.breathed = time
+        if self.calm or self.frame.groups.filter(when(g): return g.has("drift") end) is empty:
+            self.breathing = false
+            return none
+        end
+        if time < self.awake: self.pace = math.min(1, self.pace + ms / TIRED_MS) else: self.pace = math.max(0, self.pace - ms / TIRED_MS) end
+        self.breath += ms * self.pace
+        self.breathing = self.pace > 0 or time < self.awake
     end
 
     # Something may leave, and be gone with its page before it has finished.
@@ -385,6 +427,7 @@ model Stage:
     to touch(what, x, y, time):
         if self.frame is none: return [] end
         self.moving = true
+        self.awake = math.max(self.awake, time + AWAKE_MS)
         if what is 0: return self.down(x, y, time) end
         if self.sheet is not none:
             key = self.sheet
@@ -501,19 +544,20 @@ end
 #   answer({do: "start", dark}, time)   the first one; also when the size or the light changes
 #   answer(event, time)                 what `touch` above tells
 #   answer({do: "back"}, time)          the user wants to go back; none leaves the app
+#   answer({do: "tick"}, time)          the time of `wake` is over
 #
 # The frame is that of ui.frame, with `ground`, a color, and `motions`.
-# shortcut: there is no keyboard (K10) and no clock that wakes it up, until the surface has them
+# shortcut: there is no keyboard (K10), until the surface has one
 to app(answer):
     s = Stage()
-    now = {time: 0, forget: [], asks: [], wake: none}
-    # `forget`, `asks` and `wake` in a frame (surface.kv) count once.
+    now = {time: 0, forget: [], asks: [], due: none}
+    # `forget` and `asks` in a frame (surface.kv) count once.
     take = when(f, time):
         if f is not none:
             for each name in ["forget", "asks"]:
                 for each one in f.get(name, []): now[name].add(one) end
             end
-            now.wake = f.get("wake", now.wake)
+            if f.has("wake"): now.due = ui.pick(f.wake < 0, none, time + f.wake) end
         end
         s.take(f, time)
     end
@@ -535,11 +579,21 @@ to app(answer):
         draw: when(time, work):
             now.time = time
             p = s.picture(time, work)
-            out = {forget: now.forget, asks: now.asks, wake: now.wake, frame: p, ground: s.frame.ground, moving: s.moving, bars: s.frame.get("bars", "light")}
+            # The next time that something has to happen, when nothing moves.
+            wake = -1
+            if now.due is not none: wake = math.max(1, now.due - time) end
+            if s.breathing and (wake < 0 or wake > BREATH_MS): wake = BREATH_MS end
+            out = {forget: now.forget, asks: now.asks, wake: wake, frame: p, ground: s.frame.ground, moving: s.moving, bars: s.frame.get("bars", "light")}
             now.forget = []
             now.asks = []
-            now.wake = none
             return out
+        end,
+        clock: when(time):
+            now.time = time
+            if now.due is not none and time is at least now.due:
+                now.due = none
+                take(answer({do: "tick"}, time), time)
+            end
         end,
         back: when():
             f = answer({do: "back"}, now.time)
@@ -731,6 +785,53 @@ test "a slider, a plane, a field and the sheet of a studio":
     for each i from 1 to 20: s.picture(1300 + i * 40) end
     assert s.away is 0 and not s.moving
 end
+
+test "what drifts begins slowly, rests when nobody touches the phone, and stands still for who wants that":
+    far = when(calm):
+        s = Stage()
+        s.size(100, 200, 0.5)
+        s.calm = calm
+        staged(ui.div().children([block("a").drift(10, 4, 0, 40000)]), 0, s)
+        time = 0
+        out = {most: 0, last: 0, step: 0}
+        before = 0
+        while time < 10000 or s.breathing:
+            s.picture(time)
+            x = place_of(s, "a", time).x
+            out.step = math.max(out.step, math.abs(x - before))
+            out.most = math.max(out.most, math.abs(x))
+            before = x
+            time += BREATH_MS
+        end
+        out.last = time
+        assert not s.moving
+        return out
+    end
+    one = far(false)
+    assert one.most > 9 and one.most <= 10 and one.step < 0.15
+    assert one.last > AWAKE_MS and one.last < AWAKE_MS + TIRED_MS + 200
+    assert far(true).most is 0
+end
+
+test "the app's clock runs beside what drifts":
+    heard = []
+    a = app(when(e, time):
+        heard.add([e.do, time])
+        f = ui.frame(ui.div().children([block("a").drift(10, 4, 0, 40000)]))
+        f.ground = "#000000"
+        f.motions = MOVES
+        f.wake = 1000
+        return f
+    end)
+    a.size(paint_sheet(), true, 0)
+    assert a.draw(0, 0).wake is BREATH_MS
+    a.clock(90)
+    assert length of heard is 1
+    assert a.draw(960, 0).wake is 40
+    a.clock(1000)
+    assert heard is [["start", 0], ["tick", 1000]]
+end
+to paint_sheet(): return {wide: 100, high: 200, sharp: 1, lean: 0.5} end
 
 test "who wants no movement gets none":
     s = Stage()

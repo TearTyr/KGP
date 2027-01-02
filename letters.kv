@@ -4,6 +4,8 @@ use "./font.kv"
 
 const SIDE = 1024
 const LINES = 500                       # as many lines are kept as they were set out
+const LARGE = 220                       # no letter is drawn larger, in dots; the card stretches it
+
 
 to shelf(): return {fonts: {}, known: {}, lines: {}, kept: 0, x: 0, y: 0, row: 0, fresh: [], full: false} end
 
@@ -13,25 +15,40 @@ to letter(shelf, name, size, c, shift):
     if shelf.known.has(id): return shelf.known[id] end
     if not shelf.fonts.has(name): shelf.fonts[name] = font.named(name) end
     l = font.letter(shelf.fonts[name], c, size, shift)
-    # One dot of room, so that no letter shines into the next.
-    if shelf.x + l.wide + 1 > SIDE:
+    # A dot of room on each side, so that no letter shines into the next.
+    if shelf.x + l.wide + 2 > SIDE:
         shelf.x = 0
         shelf.y += shelf.row
         shelf.row = 0
     end
-    if shelf.y + l.high + 1 > SIDE:
+    if shelf.y + l.high + 2 > SIDE:
         # shortcut: no room left means that all begins anew with the next picture, until an app
         # shows more letters at once than fit
         shelf.full = true
         return {wide: 0, high: 0, left: 0, up: 0, dots: [], x: 0, y: 0}
     end
-    l.x = shelf.x
-    l.y = shelf.y
-    shelf.x += l.wide + 1
-    shelf.row = math.max(shelf.row, l.high + 1)
+    l.x = shelf.x + 1
+    l.y = shelf.y + 1
+    shelf.x += l.wide + 2
+    shelf.row = math.max(shelf.row, l.high + 2)
     shelf.known[id] = l
     if l.wide > 0 and l.high > 0: shelf.fresh.add(l) end
     return l
+end
+
+# What the card has to take for a letter: [x, y, wide, high, dots]. The empty room around it goes with
+# it, because an older letter may have stood there.
+to order(l):
+    wide = l.wide + 2
+    dots = []
+    repeat wide times: dots.add(0) end
+    for each y from 0 to l.high - 1:
+        dots.add(0)
+        for each x from 0 to l.wide - 1: dots.add(l.dots[y * l.wide + x]) end
+        dots.add(0)
+    end
+    repeat wide times: dots.add(0) end
+    return [l.x - 1, l.y - 1, wide, l.high + 2, dots]
 end
 
 to clear(shelf):
@@ -41,6 +58,42 @@ to clear(shelf):
     shelf.kept = 0
     shelf.fresh = []
     shelf.full = false
+end
+
+# How much closer two letters of a font stand, in thousandths of their size, for ui.SCREEN.kern.
+to kern_of(shelf):
+    known = {}
+    return when(name, a, b):
+        id = name + a + b
+        n = known.get(id)
+        if n is none:
+            if not shelf.fonts.has(name): shelf.fonts[name] = font.named(name) end
+            n = font.kerning(shelf.fonts[name], a, b)
+            known[id] = n
+        end
+        return n
+    end
+end
+
+# Whether the card has to turn or stretch the letters of a text. `form` is how: a place x, y of the
+# text, seen from where it begins, goes to x * form[0] + y * form[1], x * form[2] + y * form[3].
+to formed(item, sharp): return item.has("form") or item.size * sharp > LARGE end
+
+# The letters of such a text: {form, list: [letter, x, y, ...]}, the last two its left top corner in
+# dots, before the form turns it around it.
+to turned(shelf, item, sharp):
+    much = math.min(1, LARGE / (item.size * sharp))
+    line = line_of(shelf, item, sharp * much, 0)
+    f = item.get("form", [1, 0, 0, 1]).map(when(n): return n / much end)
+    out = []
+    for each i from 0 to length of line / 3 - 1:
+        x = line[i * 3 + 1]
+        y = -line[i * 3 + 2]
+        out.add(line[i * 3])
+        out.add(item.x * sharp + x * f[0] + y * f[1])
+        out.add(item.y * sharp + x * f[2] + y * f[3])
+    end
+    return {form: f, list: out}
 end
 
 # The letters of a text: [letter, x, y, ...], the last two its left top corner in whole dots.
@@ -65,7 +118,10 @@ to line_of(shelf, item, sharp, x):
     kept = shelf.lines.get(id)
     if kept is not none: return kept end
     out = []
+    before = ""
     for each c in item.words:
+        if before is not empty: x += font.kerning(shelf.fonts[item.font], before, c) * item.size * sharp / 1000 end
+        before = c
         whole = math.floor(x)
         l = letter(shelf, item.font, item.size * sharp, c, math.floor((x - whole) * 4))
         if l.wide > 0:
@@ -84,4 +140,24 @@ to line_of(shelf, item, sharp, x):
     shelf.lines[id] = out
     shelf.kept += 1
     return out
+end
+
+test "a letter brings its empty room with it":
+    assert order({x: 5, y: 9, wide: 2, high: 1, dots: [7, 8]}) is [4, 8, 4, 3, [0, 0, 0, 0, 0, 7, 8, 0, 0, 0, 0, 0]]
+end
+
+test "what is turned stands where it stood, and is not made larger than the card needs it":
+    s = shelf()
+    a = {words: "AV", font: "semibold", size: 20, space: 0, x: 10, y: 50, form: [1, 0, 0, 1]}
+    plain = set_out(s, {words: "AV", font: "semibold", size: 20, space: 0, x: 10, y: 50}, 2)
+    same = turned(s, a, 2)
+    assert math.abs(same.list[1] - plain[1]) < 1 and math.abs(same.list[5] - plain[5]) < 1 and same.list[4] is plain[4] + 0
+    # A quarter turn to the left: what was right of the beginning is above it.
+    a.form = [0, 1, -1, 0]
+    up = turned(s, a, 2)
+    assert up.list[5] < up.list[2] - 20
+    a = {words: "A", font: "semibold", size: 1000, space: 0, x: 0, y: 0}
+    assert formed(a, 2)
+    big = turned(s, a, 2)
+    assert big.list[0].high < LARGE and math.abs(big.form[0] - 2000 / LARGE) < 0.001
 end

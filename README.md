@@ -40,13 +40,15 @@ With the `kravo` and the `apk` (from `android/apk.kv`) of the version that [ci.y
 apk key kgp.key                                                # once; never commit it
 apk build examples/first --key kgp.key --kravo ./kravo -o KGP.apk
 apk build examples/pages --key kgp.key --kravo ./kravo -o pages.apk
-for f in ui surface pictures gpu font letters motion stage effects wire tests/layout tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
+apk build examples/scene --key kgp.key --kravo ./kravo -o scene.apk
+for f in ui surface pictures gpu font letters motion scene stage effects wire tests/layout tests/letters tests/pictures studio/sut; do kravo test --allow-fs $f.kv; done
 ```
 
 | File | What it does |
 |---|---|
 | `ui.kv` | The tree, the layout, and a frame as data |
 | `motion.kv` | Curves of time, springs, forms that become others |
+| `scene.kv` | Scenes as in After Effects: layers that hang on one another, nulls, cameras, keys |
 | `stage.kv` | What moves between two frames, and what a finger does: pages, blades, lists, presses, sliders |
 | `effects.kv` | Glow, blur, color split, water and your own, over the whole picture |
 | `font.kv`, `letters.kv` | Reads fonts, draws letters |

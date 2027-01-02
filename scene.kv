@@ -1,0 +1,688 @@
+# Scenes, in the manner of After Effects and Alight Motion: layers that hang on one another, a camera
+# that looks at them, and keys that say where each is at what time. Any moment can be asked for.
+#
+#   film = scene.film([
+#       scene.null("rig").turn([[0, -20], [900, 0, "swing"]]),
+#       scene.camera("eye").under("rig").place([[0, [206, 400, -300]], [900, [206, 400, -900], "snap"]]),
+#       scene.layer("sun", [scene.disc(0, 0, 40, "#f0586c")]).place([206, 300, 200]),
+#       scene.layer("moon", [scene.disc(0, 0, 9, "#f7f3ef")]).under("sun").place([90, 0]).level()
+#   ], 412, 800)
+#   ui.art(film.picture(time))
+#
+# Lengths are points, angles degrees in the direction of a clock, times thousandths of a second. y goes
+# down and z away from the eye, so what has no z lies on the glass. A layer draws around its own 0, 0.
+use math
+use "./motion.kv"
+use "./metrics.kv"
+
+const TURN = math.PI / 180
+const NEAR = 1                          # what is closer to the eye than this cannot be seen
+const STEPS = 6                         # pieces of each round corner
+
+# --- layers ---
+
+# Every value may be: the value; keys, each [time, value] or [time, value, way] with a way of motion.kv,
+# which says how it comes there from the key before; or a function of the time and the film, which can
+# ask where other layers are.
+model Layer:
+    kind = ""
+    name = ""
+    what = none
+    s = {}
+
+    to set(name, value):
+        self.s[name] = value
+        return self
+    end
+    # The layer that it hangs on: it goes, turns and grows with it. What can be seen of it does not.
+    to under(name): return self.set("under", name) end
+    to place(v): return self.set("place", v) end
+    # A number turns on the glass, [x, y, z] around each of the three; x first, z last.
+    to turn(v): return self.set("turn", v) end
+    # A number, or [wide, high].
+    to size(v): return self.set("size", v) end
+    # The point of the layer that lies on its place, and around which it turns.
+    to middle(v): return self.set("middle", v) end
+    # How much of it is there, from 0 to 1.
+    to there(v): return self.set("there", v) end
+    # Its turn is that of the whole scene, whatever it hangs on: a moon that stays upright.
+    to level(): return self.set("level", true) end
+    # Its front goes towards a layer or a place; for a camera, this is what it looks at.
+    to looks(target): return self.set("looks", target) end
+    # Its right side goes towards a layer or a place, on the glass only: a hand of a clock, an arrow.
+    to aims(target): return self.set("aims", target) end
+    # It is there from a time on and, if given, until another.
+    to lasts(begin, stop = none): return self.set("lasts", [begin, stop]) end
+    # Its keys begin to count here, so that it can be moved as one.
+    to later(ms): return self.set("later", ms) end
+    # The camera does not move it: titles and buttons.
+    to fixed(): return self.set("fixed", true) end
+end
+
+# Shapes are items of a frame: a list, or a function that gives one for a time.
+to layer(name, what): return Layer("layer", name, what) end
+# Nothing to see: only for others to hang on.
+to null(name): return Layer("null", name, none) end
+# `deep` is how far from the glass the eye stands. Small is a wide lens, and depth looks stronger.
+to camera(name, deep = 900): return Layer("camera", name, none).set("deep", deep) end
+# A scene in a scene. Its left top corner is the 0, 0 of the layer.
+to inner(name, other): return Layer("layer", name, when(time): return other.picture(time) end) end
+
+to value(v, time, scene = none):
+    if v is a function: return v(time, scene) end
+    if v is not a list or v is empty or v[0] is not a list: return v end
+    last_ = length of v - 1
+    if time <= v[0][0]: return v[0][1] end
+    if time >= v[last_][0]: return v[last_][1] end
+    i = 1
+    while v[i][0] <= time: i += 1 end
+    a = v[i - 1]
+    b = v[i]
+    way = "soft"
+    if length of b > 2: way = b[2] end
+    part = 0
+    if way is a list: part = motion.eased(way, (time - a[0]) / (b[0] - a[0])) else: part = motion.at(time, a[0], b[0] - a[0], way) end
+    if a[1] is a text: return motion.color(a[1], b[1], part) end
+    if a[1] is not a list: return motion.between(a[1], b[1], part) end
+    return motion.morph(a[1], b[1], part)
+end
+
+# --- where things are ---
+
+# A place in space is three rows of four numbers: how x, y and z of the layer go to those of the scene,
+# and where its 0 is.
+const STAND = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+
+# What lies at `b`, seen from `a`.
+to inside_of(a, b):
+    out = []
+    for each row in [0, 4, 8]:
+        for each col from 0 to 3:
+            n = a[row] * b[col] + a[row + 1] * b[col + 4] + a[row + 2] * b[col + 8]
+            if col is 3: n += a[row + 3] end
+            out.add(n)
+        end
+    end
+    return out
+end
+
+to turned_by(turn):
+    if turn is not a list: turn = [0, 0, turn] end
+    a = math.cos(turn[0] * TURN)
+    b = math.sin(turn[0] * TURN)
+    c = math.cos(turn[1] * TURN)
+    d = math.sin(turn[1] * TURN)
+    e = math.cos(turn[2] * TURN)
+    f = math.sin(turn[2] * TURN)
+    return [e * c, e * d * b - f * a, e * d * a + f * b, 0, f * c, f * d * b + e * a, f * d * a - e * b, 0, -d, c * b, c * a, 0]
+end
+
+to long(x, y, z): return math.sqrt(x * x + y * y + z * z) end
+
+# Which way x, y lies from 0, 0, in degrees from -180 to 180.
+to angle(x, y):
+    far = long(x, y, 0)
+    if far is 0: return 0 end
+    if x < 0 and y is 0: return 180 end
+    # The half of the angle, halved three times more: small enough for five steps of the series.
+    t = 0
+    if x < 0: t = (far - x) / y else: t = y / (far + x) end
+    repeat 3 times: t = t / (1 + math.sqrt(1 + t * t)) end
+    q = t * t
+    return 16 * t * (1 - q * (1 / 3 - q * (1 / 5 - q * (1 / 7 - q * (1 / 9 - q / 11))))) / TURN
+end
+
+# How much larger things become in each of the three directions.
+to grown(m): return [0, 1, 2].map(when(i): return long(m[i], m[i + 4], m[i + 8]) end) end
+
+to stretched(m, by):
+    out = m.slice(0)
+    for each row in [0, 4, 8]:
+        for each col from 0 to 2: out[row + col] = m[row + col] * by[col] end
+    end
+    return out
+end
+
+# The same without its growth: only how it is turned.
+to only_turn(m):
+    return stretched(m, grown(m).map(when(n):
+        if n is 0: return 0 end
+        return 1 / n
+    end))
+end
+
+# What is not given for z is `z`.
+to in_space(v, z = 0):
+    if length of v > 2: z = v[2] end
+    return [v[0], v[1], z]
+end
+
+# One list, and then the other.
+to joined(a, b):
+    out = a.slice(0)
+    for each one in b: out.add(one) end
+    return out
+end
+
+# Turned so that z goes from one place to another and y stays as upright as it can.
+to towards(a, b):
+    z = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    far = long(z[0], z[1], z[2])
+    if far is 0: return STAND end
+    z = z.map(when(n): return n / far end)
+    flat = long(z[0], 0, z[2])
+    x = [1, 0, 0]
+    if flat > 0.000001: x = [z[2] / flat, 0, -z[0] / flat] end
+    y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
+    return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0]
+end
+
+model Film:
+    layers = []
+    wide = 0
+    high = 0
+    known = {}
+    time = none
+    ready = {}
+    busy = []
+
+    to begin(time):
+        if self.time is not none and self.time is time: return none end
+        self.time = time
+        self.ready = {}
+        self.busy = []
+    end
+
+    to own(l, what, or_else):
+        if not l.s.has(what): return or_else end
+        return value(l.s[what], self.time - l.s.get("later", 0), self)
+    end
+
+    to lasts(l):
+        if not l.s.has("lasts"): return true end
+        return self.time >= l.s.lasts[0] and (l.s.lasts[1] is none or self.time < l.s.lasts[1])
+    end
+
+    # Where a layer is in the whole scene, at the time that is being drawn.
+    to world(name):
+        if self.ready.has(name): return self.ready[name] end
+        if not self.known.has(name): raise "There is no layer {name}" end
+        if name in self.busy: raise "These layers wait for each other: {joined(self.busy, [name]).join(", ")}" end
+        self.busy.add(name)
+        l = self.known[name]
+        on = STAND
+        if l.s.has("under"): on = self.world(l.s.under) end
+        place = [0, 0, 0]
+        if l.kind is "camera":
+            # Where it sees the glass as large as it is.
+            place = [self.wide / 2, self.high / 2, -l.s.deep]
+            place = in_space(self.own(l, "place", place), -l.s.deep)
+        else:
+            place = in_space(self.own(l, "place", place))
+        end
+        turn = turned_by(self.own(l, "turn", 0))
+        size = self.own(l, "size", 1)
+        if size is not a list: size = [size, size, size] else: size = in_space(size, 1) end
+        m = []
+        if l.s.has("level") or l.s.has("looks") or l.s.has("aims"):
+            at_ = inside_of(on, [1, 0, 0, place[0], 0, 1, 0, place[1], 0, 0, 1, place[2]])
+            here_ = [at_[3], at_[7], at_[11]]
+            way = STAND
+            if l.s.has("looks"):
+                there_ = self.target(l.s.looks)
+                # A camera looks along its z; what is looked at is seen from the other side.
+                if l.kind is "camera": way = towards(here_, there_) else: way = towards(there_, here_) end
+            else if l.s.has("aims"):
+                there_ = self.target(l.s.aims)
+                way = turned_by(angle(there_[0] - here_[0], there_[1] - here_[1]))
+            end
+            by = grown(on)
+            m = stretched(inside_of(way, turn), [by[0] * size[0], by[1] * size[1], by[2] * size[2]])
+            m[3] = here_[0]
+            m[7] = here_[1]
+            m[11] = here_[2]
+        else:
+            m = stretched(turn, size)
+            m[3] = place[0]
+            m[7] = place[1]
+            m[11] = place[2]
+            m = inside_of(on, m)
+        end
+        if l.s.has("middle"):
+            c = in_space(self.own(l, "middle", [0, 0]))
+            m = inside_of(m, [1, 0, 0, -c[0], 0, 1, 0, -c[1], 0, 0, 1, -c[2]])
+        end
+        self.busy.remove(length of self.busy - 1)
+        self.ready[name] = m
+        return m
+    end
+
+    to target(t):
+        if t is a list and t[0] is not a list: return in_space(t) end
+        if t is not a text: return in_space(value(t, self.time, self)) end
+        return self.place_of(t)
+    end
+
+    # For functions of the time: the place of a layer in the whole scene, and its turn on the glass.
+    to place_of(name):
+        m = self.world(name)
+        c = [0, 0, 0]
+        if self.known[name].s.has("middle"): c = in_space(self.own(self.known[name], "middle", c)) end
+        return [0, 4, 8].map(when(r): return m[r] * c[0] + m[r + 1] * c[1] + m[r + 2] * c[2] + m[r + 3] end)
+    end
+    to turn_of(name):
+        m = self.world(name)
+        return angle(m[0], m[4])
+    end
+
+    # How the scene goes to the eye. The first camera that is there counts, so a cut is two cameras.
+    to eye():
+        for each l in self.layers:
+            if l.kind is "camera" and self.lasts(l):
+                m = only_turn(self.world(l.name))
+                back = [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0]
+                return {deep: self.own(l, "deep", 900), m: inside_of(back, [1, 0, 0, -m[3], 0, 1, 0, -m[7], 0, 0, 1, -m[11]])}
+            end
+        end
+        return none
+    end
+
+    # All that is to be seen at a time, as items for ui.art. Layers lie in the order of the list; those
+    # that a camera sees lie as deep as they are, each run between two fixed ones for itself.
+    to picture(time):
+        self.begin(time)
+        eye = self.eye()
+        flat = {deep: 900, m: [1, 0, 0, -self.wide / 2, 0, 1, 0, -self.high / 2, 0, 0, 1, 900]}
+        out = []
+        run = []
+        for each l in self.layers:
+            if l.kind is not "layer" or not self.lasts(l): continue end
+            there = self.own(l, "there", 1)
+            if there <= 0: continue end
+            seen = flat
+            if eye is not none and not l.s.has("fixed"): seen = eye else: run = self.lay(run, out) end
+            m = inside_of(seen.m, self.world(l.name))
+            one = {m: m, deep: seen.deep, there: math.min(1, there), l: l, far: m[11]}
+            run.add(one)
+            if eye is none or l.s.has("fixed"): run = self.lay(run, out) end
+        end
+        self.lay(run, out)
+        return out
+    end
+
+    to lay(run, out):
+        # Far ones first; equal ones stay in their order.
+        for each i from 1 to length of run - 1:
+            k = i
+            while k > 0 and run[k].far > run[k - 1].far:
+                kept = run[k]
+                run[k] = run[k - 1]
+                run[k - 1] = kept
+                k -= 1
+            end
+        end
+        for each r in run:
+            items = r.l.what
+            if items is a function: items = items(self.time - r.l.s.get("later", 0)) end
+            lens = lens_of(r.m, r.deep, self.wide / 2, self.high / 2)
+            for each item in items: lens.show_(item, r.there, out) end
+        end
+        return []
+    end
+end
+
+# A scene of these layers, as wide and high as the place where it is shown.
+to film(layers, wide, high):
+    f = Film(layers, wide, high)
+    for each l in layers:
+        if f.known.has(l.name): raise "Two layers have the name {l.name}" end
+        f.known[l.name] = l
+    end
+    for each l in layers:
+        on = l.s.get("under")
+        if on is not none and not f.known.has(on): raise "There is no layer {on}, on which {l.name} should hang" end
+    end
+    return f
+end
+
+# --- shapes ---
+
+# What an item of a layer looks like for the eye.
+model Lens:
+    m = []
+    deep = 0
+    x = 0
+    y = 0
+    flat = false
+    form = []
+
+    to point(x, y):
+        m = self.m
+        z = m[8] * x + m[9] * y + m[11]
+        if z < NEAR: return none end
+        k = self.deep / z
+        return [self.x + (m[0] * x + m[1] * y + m[3]) * k, self.y + (m[4] * x + m[5] * y + m[7]) * k]
+    end
+
+    # How a small thing at x, y is turned and stretched.
+    to form_at(x, y):
+        m = self.m
+        z = m[8] * x + m[9] * y + m[11]
+        k = self.deep / z
+        u = (m[0] * x + m[1] * y + m[3]) / z
+        v = (m[4] * x + m[5] * y + m[7]) / z
+        return [(m[0] - u * m[8]) * k, (m[1] - u * m[9]) * k, (m[4] - v * m[8]) * k, (m[5] - v * m[9]) * k]
+    end
+
+    # All points, or none when one of them is behind the eye.
+    to points(list):
+        out = []
+        if self.flat:
+            if self.form is empty: return none end
+            f = self.form
+            k = self.deep / self.m[11]
+            dx = self.x + self.m[3] * k
+            dy = self.y + self.m[7] * k
+            for each i from 0 to length of list / 2 - 1:
+                x = list[i * 2]
+                y = list[i * 2 + 1]
+                out.add(x * f[0] + y * f[1] + dx)
+                out.add(x * f[2] + y * f[3] + dy)
+            end
+            return out
+        end
+        for each i from 0 to length of list / 2 - 1:
+            p = self.point(list[i * 2], list[i * 2 + 1])
+            if p is none: return none end
+            out.add(p[0])
+            out.add(p[1])
+        end
+        return out
+    end
+
+    to show_(item, there, out):
+        dim = item.get("dim", 1) * there
+        if item.k is "text": return self.words(item, dim, out) end
+        if item.k is "line" or item.k is "mesh":
+            new = {}
+            for each name in item: new[name] = item[name] end
+            new.points = self.points(item.points)
+            if new.points is none: return none end
+            if item.has("to"): new.to = self.points(item.to) end
+            if item.has("to") and new.to is none: return none end
+            if item.k is "line":
+                f = self.form_at(item.points[0], item.points[1])
+                by = math.sqrt(math.abs(f[0] * f[3] - f[1] * f[2]))
+                if item.width is a list: new.width = item.width.map(when(n): return n * by end) else: new.width = item.width * by end
+            end
+            new.dim = dim
+            out.add(new)
+        else if item.k is "box" or item.k is "picture":
+            self.box(item, dim, out)
+        end
+    end
+
+    to box(item, dim, out):
+        b = item.box
+        f = self.form
+        if self.flat and f is not empty and math.abs(f[1]) < 0.00001 and math.abs(f[2]) < 0.00001 and f[0] > 0 and math.abs(f[0] - f[3]) < 0.00001:
+            new = {}
+            for each name in item: new[name] = item[name] end
+            p = self.point(b[0], b[1])
+            new.box = [p[0], p[1], b[2] * f[0], b[3] * f[0]]
+            new.cut = item.get("cut", [0, 0]).map(when(n): return n * f[0] end)
+            new.round = item.get("round", 0) * f[0]
+            if item.has("border"): new.border = [item.border[0] * f[0], item.border[1]] end
+            new.dim = dim
+            out.add(new)
+            return none
+        end
+        edge = outline(item)
+        p = self.points(edge)
+        if p is none: return none end
+        if item.k is "picture":
+            self.skin(item, dim, out)
+            return none
+        end
+        n = length of edge / 2
+        closed = joined(p, [p[0], p[1]])
+        fill = item.get("fill")
+        if item.has("shade") and item.shade[0] is not a text and fill is not none:
+            right = item.shade[0] is -2
+            colors = []
+            for each i from 0 to n - 1:
+                part = (edge[i * 2 + 1] - b[1]) / b[3]
+                if right: part = (edge[i * 2] - b[0]) / b[2] end
+                colors.add(motion.color(fill, item.shade[1], part))
+            end
+            out.add({k: "mesh", g: 0, t: none, points: p, corners: fan(n), colors: colors, dim: dim})
+            if dim is 1: out.add({k: "line", g: 0, t: none, points: closed, width: 1, colors: joined(colors, [colors[0]]), dim: dim}) end
+        else if fill is not none:
+            out.add({k: "mesh", g: 0, t: none, points: p, corners: fan(n), colors: range(n).map(when(i): return fill end), dim: dim})
+            # The card draws corners with hard edges; a thin line makes them smooth. Where something
+            # shines through, it would be seen twice.
+            if dim is 1: out.add({k: "line", g: 0, t: none, points: closed, width: 1, colors: [fill, fill], dim: dim}) end
+        end
+        if item.has("border"):
+            g = self.form_at(b[0] + b[2] / 2, b[1] + b[3] / 2)
+            by = math.sqrt(math.abs(g[0] * g[3] - g[1] * g[2]))
+            out.add({k: "line", g: 0, t: none, points: closed, width: item.border[0] * by, colors: [item.border[1], item.border[1]], dim: dim})
+        end
+    end
+
+    # A picture on a turned plate: a net of corners, and which part of the picture lies at each.
+    to skin(item, dim, out):
+        b = item.box
+        n = 8
+        if self.flat: n = 1 end
+        net = []
+        parts = []
+        corners = []
+        for each j from 0 to n:
+            for each i from 0 to n:
+                net.add(b[0] + b[2] * i / n)
+                net.add(b[1] + b[3] * j / n)
+                parts.add(i / n)
+                parts.add(j / n)
+                if i < n and j < n:
+                    a = j * (n + 1) + i
+                    for each c in [a, a + 1, a + n + 1, a + n + 1, a + 1, a + n + 2]: corners.add(c) end
+                end
+            end
+        end
+        out.add({k: "skin", g: 0, t: none, src: item.src, fill: item.get("fill"), room: [b[2], b[3]], points: self.points(net), parts: parts, corners: corners, dim: dim})
+    end
+
+    to words(item, dim, out):
+        # Turned once more, when the letters were already.
+        also = item.get("form", [1, 0, 0, 1])
+        new = when(words, x, y, f):
+            return {k: "text", g: 0, t: none, x: x, y: y, words: words, font: item.font, size: item.size, space: item.space, color: item.color, dim: dim, form: [f[0] * also[0] + f[1] * also[2], f[0] * also[1] + f[1] * also[3], f[2] * also[0] + f[3] * also[2], f[2] * also[1] + f[3] * also[3]]}
+        end
+        p = self.point(item.x, item.y)
+        if self.flat:
+            if p is not none: out.add(new(item.words, p[0], p[1], self.form)) end
+            return none
+        end
+        # Seen from the side each letter has another size.
+        far = 0
+        for each c in item.words:
+            x = item.x + far * also[0]
+            y = item.y + far * also[2]
+            p = self.point(x, y)
+            if p is not none and c is not " ": out.add(new(c, p[0], p[1], self.form_at(x, y))) end
+            far += wide_of(c, item.font) * item.size + item.space
+        end
+    end
+end
+
+to lens_of(m, deep, x, y):
+    # As deep everywhere: then it goes, turns and grows, and that is all.
+    lens = Lens(m, deep, x, y, math.abs(m[8]) < 0.0000001 and math.abs(m[9]) < 0.0000001)
+    if lens.flat and m[11] >= NEAR: lens.form = lens.form_at(0, 0) end
+    return lens
+end
+
+to wide_of(c, font):
+    widths = metrics.WIDTHS[font]
+    n = c.code()
+    if n is at least 32 and n < 127: return widths[n - 32] / 1000 end
+    if n is at least 160 and n < 256: return widths[n - 65] / 1000 end
+    if n > 11000: return 1 end
+    return 0.6
+end
+
+# The corners of a box in the direction of a clock; a round one is many small ones.
+to outline(item):
+    b = item.box
+    r = math.min(item.get("round", 0), math.min(b[2], b[3]) / 2)
+    cut = item.get("cut", [0, 0])
+    if r <= 0: return [b[0] + cut[0], b[1], b[0] + b[2], b[1], b[0] + b[2] - cut[1], b[1] + b[3], b[0], b[1] + b[3]] end
+    out = []
+    steps = math.max(STEPS, math.min(24, math.round(r / 6)))
+    for each k from 0 to 3:
+        x = b[0] + r
+        y = b[1] + r
+        if k is 0 or k is 1: x = b[0] + b[2] - r end
+        if k is 1 or k is 2: y = b[1] + b[3] - r end
+        for each i from 0 to steps:
+            a = (k - 1 + i / steps) * 90 * TURN
+            out.add(x + math.cos(a) * r)
+            out.add(y + math.sin(a) * r)
+        end
+    end
+    return out
+end
+
+to fan(n):
+    out = []
+    for each i from 1 to n - 2:
+        out.add(0)
+        out.add(i)
+        out.add(i + 1)
+    end
+    return out
+end
+
+# --- what a layer can show ---
+
+to plate(x, y, wide, high, fill, round = 0): return {k: "box", g: 0, t: none, box: [x, y, wide, high], cut: [0, 0], round: round, fill: fill} end
+to disc(x, y, r, fill): return plate(x - r, y - r, 2 * r, 2 * r, fill, r) end
+to ring(x, y, r, thick, color): return {k: "box", g: 0, t: none, box: [x - r, y - r, 2 * r, 2 * r], cut: [0, 0], round: r, fill: none, border: [thick, color]} end
+to line(points, width, color): return {k: "line", g: 0, t: none, points: points, width: width, colors: [color, color]} end
+to image(src, x, y, wide, high): return {k: "picture", g: 0, t: none, box: [x, y, wide, high], cut: [0, 0], src: src, contain: false, fill: none} end
+# With its foot at y and its left side, or its middle, at x.
+to title(words, x, y, size, color, font = "semibold", centered = true):
+    if centered:
+        for each c in words: x -= wide_of(c, font) * size / 2 end
+    end
+    return {k: "text", g: 0, t: none, x: x, y: y, words: words, font: font, size: size, space: 0, color: color}
+end
+
+# --- tests ---
+
+to near_to(a, b):
+    if length of a is not length of b: return false end
+    for each i from 0 to length of a - 1:
+        if math.abs(a[i] - b[i]) > 0.001: return false end
+    end
+    return true
+end
+const DOT = [{k: "line", points: [0, 0, 10, 0], width: 2, colors: ["#ffffff", "#ffffff"]}]
+
+test "a value, its keys, and a function of the time":
+    assert value(5, 100) is 5 and value([1, 2], 100) is [1, 2]
+    k = [[100, 0], [200, 10, "even"], [300, 20, "out"]]
+    assert value(k, 0) is 0 and value(k, 150) is 5 and value(k, 200) is 10 and value(k, 250) is 18.75 and value(k, 900) is 20
+    assert value([[0, [0, 10]], [100, [10, 30], "even"]], 50) is [5, 20]
+    assert value([[0, "#000000"], [100, "#ffffff", "even"]], 50) is "#808080"
+    assert value(when(t, film): return t * 2 end, 21) is 42
+end
+
+test "a layer hangs on a null that turns and grows":
+    f = film([null("arm").place([100, 100]).turn(90).size(2), layer("hand", DOT).under("arm").place([30, 0])], 400, 400)
+    out = f.picture(0)
+    # 30 to the right of something turned by a quarter is 60 below it, when it is twice as large.
+    assert near_to(out[0].points, [100, 160, 100, 180]) and near_to([out[0].width], [4])
+    assert near_to([f.turn_of("hand")], [90]) and near_to(f.place_of("hand"), [100, 160, 0])
+end
+
+test "turned with what it hangs on, or with the whole scene":
+    make = when(l): return film([null("arm").turn([[0, 0], [100, 90, "even"]]), l.under("arm").place([50, 0]).turn(10)], 400, 400) end
+    f = make(layer("moon", DOT))
+    f.picture(100)
+    assert near_to([f.turn_of("moon")], [100])
+    f = make(layer("moon", DOT).level())
+    f.picture(100)
+    assert near_to([f.turn_of("moon")], [10]) and near_to(f.place_of("moon"), [0, 50, 0])
+end
+
+test "a hand that aims, and a plate that looks at the eye":
+    f = film([layer("goal", DOT).place([[0, [100, 0]], [100, [0, 100], "even"]]), layer("hand", DOT).aims("goal")], 400, 400)
+    f.picture(0)
+    assert near_to([f.turn_of("hand")], [0])
+    f.picture(100)
+    assert near_to([f.turn_of("hand")], [90])
+    f = film([camera("eye").place([900, 100, -300]).looks([200, 200, 0]), layer("card", DOT).place([200, 200]).looks("eye")], 400, 400)
+    out = f.picture(0)
+    # What the camera looks at is in the middle, and what looks back is not seen from the side.
+    assert near_to([out[0].points[0], out[0].points[1]], [200, 200])
+    assert out[0].points[2] > 200 and math.abs(out[0].points[3] - 200) < 0.001
+end
+
+test "a camera sees the glass as it is, and what is far smaller and earlier":
+    f = film([camera("eye"), layer("near", DOT).place([100, 100]), layer("far", DOT).place([100, 100, 900])], 400, 400)
+    out = f.picture(0)
+    assert near_to(out[0].points, [150, 150, 155, 150]) and near_to([out[0].width], [1])
+    assert near_to(out[1].points, [100, 100, 110, 100])
+    # Nobody sees what is behind the eye, and a fixed layer does not hear of the camera.
+    f = film([camera("eye").place([300, 200, 50]), layer("a", DOT), layer("b", DOT).fixed().place([7, 8])], 400, 400)
+    out = f.picture(0)
+    assert length of out is 1 and near_to(out[0].points, [7, 8, 17, 8])
+end
+
+test "a camera on a null, and a cut to another one":
+    f = film([
+        camera("one").under("rig").place([200, 200]).lasts(0, 500), camera("two").place([210, 200]).lasts(500), null("rig").place([[0, [0, 0]], [100, [50, 0], "even"]]),
+        layer("a", DOT).place([200, 200])
+    ], 400, 400)
+    assert near_to(f.picture(0)[0].points, [200, 200, 210, 200])
+    assert near_to(f.picture(100)[0].points, [150, 200, 160, 200])
+    assert near_to(f.picture(600)[0].points, [190, 200, 200, 200])
+end
+
+test "upright boxes stay boxes, turned ones become corners with a smooth edge":
+    f = film([layer("a", [plate(0, 0, 10, 20, "#ff0000", 2)]).place([5, 5]).size(3), layer("b", [plate(-5, -5, 10, 10, "#00ff00")]).turn(45)], 400, 400)
+    out = f.picture(0)
+    assert out[0].box is [5, 5, 30, 60] and out[0].round is 6
+    r = math.sqrt(50)
+    assert out[1].k is "mesh" and near_to(out[1].points, [0, -r, r, 0, 0, r, -r, 0]) and out[1].corners is [0, 1, 2, 0, 2, 3]
+    assert out[2].k is "line"
+end
+
+test "words seen from the side come letter by letter, and smaller where they are far":
+    f = film([camera("eye"), layer("a", [title("Hi", 0, 0, 100, "#ffffff", "semibold", false)]).place([200, 200]).turn([0, 60, 0])], 400, 400)
+    out = f.picture(0)
+    assert out.map(when(i): return i.words end) is ["H", "i"]
+    assert math.abs(out[1].form[3] - out[0].form[3]) > 0.01 and out[0].form[0] < 0.6
+    f = film([layer("a", [title("Hi", 0, 0, 100, "#ffffff")]).turn(30)], 400, 400)
+    assert length of f.picture(0) is 1
+end
+
+test "the way from one place to another":
+    for each a from -179 to 180: assert math.abs(angle(math.cos(a * TURN) * 7, math.sin(a * TURN) * 7) - a) < 0.0001 end
+end
+
+test "what cannot be is said":
+    why = when(f):
+        try:
+            f()
+            return ""
+        catch error:
+            return "{error}"
+        end
+    end
+    assert why(when(): return film([layer("a", []).under("b")], 1, 1) end).contains("There is no layer b")
+    assert why(when(): return film([null("a"), null("a")], 1, 1) end).contains("Two layers have the name a")
+    assert why(when(): return film([layer("a", []).under("b"), null("b").under("a")], 1, 1).picture(0) end).contains("wait for each other")
+end

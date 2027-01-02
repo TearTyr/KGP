@@ -410,8 +410,15 @@ to one(page, layer, item, shelf):
         "text" -> words(page, w, item, dim, shelf)
         # shortcut: a picture is its color until there are readers for its files (K13, K15)
         "picture" -> picture(page, w, item, dim)
+        "skin" -> skin(page, w, item, dim)
         default -> none
     end
+end
+
+# A picture on a turned plate.
+to skin(page, w, item, dim):
+    if item.fill is none: return none end
+    mesh(page, w, {points: item.points, corners: item.corners, colors: range(length of item.points / 2).map(when(i): return item.fill end)}, dim)
 end
 
 to picture(page, w, item, dim):

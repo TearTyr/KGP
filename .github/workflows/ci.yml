@@ -39,7 +39,7 @@ jobs:
       - name: Layout, letters, pictures, movement, brush files
         run: |
           set -euo pipefail
-          for f in ui.kv surface.kv pictures.kv gpu.kv font.kv letters.kv motion.kv stage.kv effects.kv wire.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
+          for f in ui.kv surface.kv pictures.kv gpu.kv font.kv letters.kv motion.kv scene.kv stage.kv effects.kv wire.kv tests/layout.kv tests/letters.kv tests/pictures.kv studio/sut.kv; do
             echo "$f"; ./kravo/kravo test --allow-fs "$f"
           done
 
@@ -70,6 +70,7 @@ jobs:
           ./kravo/apk key "$RUNNER_TEMP/kgp.key"
           ./kravo/apk build examples/first --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o KGP.apk
           ./kravo/apk build examples/pages --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o pages.apk
+          ./kravo/apk build examples/scene --key "$RUNNER_TEMP/kgp.key" --kravo ./kravo/kravo -o scene.apk
           ./kravo/kravo build tests/screen.kv -o look --allow-fs
 
       - name: Start a phone
@@ -188,16 +189,29 @@ jobs:
           if [ -n "$good" ]; then
             good=
             # A slow machine takes its time to turn.
-            turned() { for try in 1 2 3; do if look "122 67 86" "$2" "^size $1 "; then return 0; fi; done; return 1; }
+            turned() { for try in 1 2 3; do if look "$3" "$2" "^size $1 " && grep -q "^button" screen/now.txt; then return 0; fi; done; return 1; }
             adb shell settings put system accelerometer_rotation 0
             adb shell settings put system user_rotation 1
-            if turned "$high" side; then
+            # On its side the page ends at Android's own bar, where the ground is looked at.
+            if turned "$high" side "22 13 17"; then
               adb shell input keyevent HOME
               sleep 2
               adb shell am start -W -n app.kgp.pages/kravo.Screen
               adb shell settings put system user_rotation 0
-              if turned "$wide" again; then good=yes; fi
+              if turned "$wide" again "122 67 86"; then good=yes; fi
             fi
+          fi
+          # Layers on nulls, seen by a camera (scene.kv). Its blue card is there in every moment.
+          if [ -n "$good" ]; then
+            good=
+            adb install scene.apk
+            adb shell am start -W -n app.kgp.scene/kravo.Screen
+            for i in $(seq 10); do
+              sleep 2
+              adb exec-out screencap -p > screen/scene.png
+              adb exec-out screencap > screen/now.raw
+              if python3 -c 'd = open("screen/now.raw", "rb").read()[16:]; raise SystemExit(sum(abs(d[i] - 43) + abs(d[i + 1] - 27) + abs(d[i + 2] - 255) < 12 for i in range(0, len(d) - 4, 396)) < 100)'; then good=yes; break; fi
+            done
           fi
           adb logcat -d -v brief > screen/log2.txt
           rm -f screen/now.raw
@@ -208,7 +222,7 @@ jobs:
             exit 1
           fi
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log2.txt; then exit 1; fi
-          for p in intro light moved first second side again; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
+          for p in intro light moved first second side again scene; do echo "SCREEN $p $(base64 -w0 screen/$p.png)"; done
           if grep -E 'AndroidRuntime.*Process: app\.kgp|the surface cannot' screen/log.txt; then exit 1; fi
 
       - name: Keep the app and the pictures of the phone
@@ -219,5 +233,6 @@ jobs:
           path: |
             KGP.apk
             pages.apk
+            scene.apk
             screen/
           if-no-files-found: ignore

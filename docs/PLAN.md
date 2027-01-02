@@ -553,6 +553,20 @@ Each has a default, so nothing waits. Change any of them.
 
 **The opening of Drawnday** lives in DrawnDay itself now (`native/intro.kv`, 2 January 2027), written anew after the owner's brief of that day: 3.2 seconds, and then its last picture becomes the home page within 0.6 seconds, because "day" of the name flies into the end of today's weekday. KGP got what it needs: letters that are turned, leaned and stretched as shapes (`letters.turned`), `ui.art` for pictures made of free shapes, `stage.again`, which lets a page come as if for the first time, and `.drift`, a movement too slow to notice that costs about 11 small pictures a second and rests 20 seconds after the last touch. The first drafts, `examples/intro` and the thin pen `pen.kv`, are gone; git has them.
 
+**Scenes, as in After Effects and Alight Motion** (`scene.kv`, 2 January 2027; the owner's idea). Everything is a layer, and a layer has two parents: the one it hangs on (`under`), and the camera that sees it.
+
+| In After Effects | Here |
+|---|---|
+| Parent, null object | `.under("rig")`, `scene.null("rig")` |
+| Turning with the parent (local) or not (global) | nothing to say, or `.level()` |
+| Auto-orient, look at, toward camera | `.aims("moon")` on the glass, `.looks("eye")` in space |
+| Camera, camera on a null, cut | `scene.camera("eye").under("rig")`; two cameras that `.lasts(...)` one after the other |
+| 2D layer above a 3D scene | `.fixed()` |
+| Keys with easing, expressions | `[[0, 0], [900, 90, "swing"]]`, a function of the time that can ask for `place_of` and `turn_of` |
+| Anchor point, in and out, moving a layer in time, precomposition | `.middle`, `.lasts`, `.later`, `scene.inner` |
+
+It gives plain items for `ui.art`, so a scene can lie in any page, and the card draws it as it draws everything else. Pictures can lie on turned plates now (`"skin"` in `gpu.kv`). `examples/scene` takes 1.3 ms of one Xeon core for a picture, 2.0 ms at most for 95 of 100, with 496 shapes. **Left:** masks and mattes between layers, effects on one layer, blend modes, smooth edges of turned pictures (until the card draws four samples for each dot), layers that cut through each other, work saved for layers that stand still, and the opening of Drawnday written as a scene. Then an interface is made once as layers, and the program behind it only fills them: a button, a page and a film are the same thing.
+
 **The style, from those videos.** It holds for the new DrawnDay too:
 
 - *Rhythm.* Slow, then very fast, then a long glide (`"swing"` in `motion.kv`). A cut falls where the movement is fastest. A hit dies away in about a third of a second. Nothing moves evenly, and the camera never stops dead before the end.

@@ -19,6 +19,7 @@ const EVERYWHERE = {box: [-paint.FREE, -paint.FREE, paint.FREE, paint.FREE], edg
 const SHADE_RIGHT = 5
 const SHADE_DOWN = 6
 const PICTURE = 7
+const SKIN = 8                          # a piece of a picture between three corners
 const PARTS = 65536                     # the sides of a picture
 
 # shortcut: written in the language of the driver, until KGP translates them from Kravo (L11)
@@ -49,6 +50,11 @@ void main() \{
     int i = gl_VertexID;
     v_dot = (i == 0 ? a_at.xy : i == 1 ? a_at.zw : a_form.xy) / 16.;
     v_fill.rgb = color(i == 0 ? a_color.x : i == 1 ? a_color.y : a_color.z);
+    v_at = v_dot;
+  \} else if (v_kind == 8.) \{
+    int i = gl_VertexID;
+    v_dot = (i == 0 ? a_at.xy : i == 1 ? a_at.zw : a_form.xy) / 16.;
+    v_part = (i == 0 ? a_form.zw : i == 1 ? a_part.xy : a_part.zw) / 65536.;
     v_at = v_dot;
   \} else if (v_kind == 2.) \{
     vec2 a = v_size.xy, way = v_size.zw - a;
@@ -107,13 +113,15 @@ void main() \{
     c = mix(v_fill, v_line, t);
   \} else if (v_kind == 7.) \{
     there = part(inside(v_at, v_size.zw));
+  \}
+  if (v_kind > 6.) \{
     vec4 seen = textureGrad(u_picture, clamp(v_part, 0., 1.), right, down);
     c = vec4(seen.rgb / max(seen.a, .004), seen.a * v_fill.a);
-  \} else if (v_kind > 4.) \{
+  \} else if (v_kind > 4. && v_kind < 7.) \{
     float t = clamp(v_kind == 5. ? v_at.x / v_size.z : v_at.y / v_size.w, 0., 1.);
     there = part(inside(v_at, v_size.zw)) * mix(v_form.w, 1., t);
     c = mix(v_fill, v_line, t);
-  \} else if (v_kind != 3.) \{
+  \} else if (v_kind == 0. || v_kind == 4.) \{
     float d = inside(v_at, v_size.zw), within = v_form.w > 0. ? part(d - v_form.w) : 1.;
     there = part(d);
     if (v_kind == 4.) \{ c = v_line; there *= 1. - within; \} else c = mix(v_line, c, within);
@@ -215,6 +223,33 @@ to shapes(frame, page, shelf, seen = none):
                 for each p in paint.pieces(item):
                     add([fine(p[0]), fine(p[1]), fine(p[2]), fine(p[3]), fine(p[4] * 2), fine(p[5] * 2), 0, 0, 0, 0, 0, 0, whole(p[6]), whole(p[7]), 0], clips[item.g], LINE, dim)
                 end
+            else if item.k is "skin":
+                p = item.points
+                shown = none
+                far = 0
+                for each i from 2 to length of p - 1: far = math.max(far, math.abs(p[i] - p[i % 2])) end
+                if seen is not none: shown = pictures.of_file(seen, item.src, far * page.sharp) end
+                # Until it is there, the plate has its color, or nothing.
+                if shown is none and item.fill is none: continue end
+                f = [0, 0, PARTS, PARTS]
+                if shown is not none: f = fitted([0, 0, item.room[0], item.room[1]], shown, false).slice(4) end
+                part = when(i): return [f[0] + math.round(f[2] * item.parts[i * 2]), f[1] + math.round(f[3] * item.parts[i * 2 + 1])] end
+                c = item.corners
+                for each t from 0 to length of c / 3 - 1:
+                    a = c[t * 3]
+                    b = c[t * 3 + 1]
+                    d = c[t * 3 + 2]
+                    if shown is none:
+                        same = one(item.fill)
+                        add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), 0, 0, 0, 0, 0, 0, same, same, same], clips[item.g], CORNERS, dim)
+                    else:
+                        u = part(a)
+                        v = part(b)
+                        w = part(d)
+                        pictures.show_in(seen, length of out / NUMBERS, shown.place)
+                        add([fine(p[a * 2]), fine(p[a * 2 + 1]), fine(p[b * 2]), fine(p[b * 2 + 1]), fine(p[d * 2]), fine(p[d * 2 + 1]), u[0], u[1], v[0], v[1], w[0], w[1], 0, 0, 0], clips[item.g], SKIN, dim)
+                    end
+                end
             else if item.k is "mesh":
                 p = item.points
                 if item.has("to"): p = paint.mixed(p, item.to, item.part) end
@@ -287,4 +322,20 @@ test "a page that slides needs no new letters":
     for each i from 1 to 40: at(i * 1.37) end
     assert length of shelf.known.keys() is many
     assert at(46)[NUMBERS] - first[NUMBERS] is math.round(46 * 2.625) * FINE
+end
+
+test "a picture on a turned plate is pieces of it, and goes with its group":
+    page = paint.sheet(100, 100, 1, "#000000", 0)
+    plate = {k: "skin", g: 0, t: none, src: "a.jpg", fill: none, room: [50, 50], points: [10, 0, 60, 10, 0, 50, 50, 60], parts: [0, 0, 1, 0, 0, 1, 1, 1], corners: [0, 1, 2, 2, 1, 3]}
+    place = {x: 5, y: 0, s: 1, o: 1, box: EVERYWHERE.box, edge: EVERYWHERE.edge}
+    f = {layers: [{items: [plate], places: [place], touched: none}]}
+    seen = pictures.shelf()
+    pictures.clear(seen, 0)
+    pictures.begin(seen)
+    assert length of shapes(f, page, letters.shelf(), seen) is NUMBERS
+    pictures.came(seen, 1, 400, 200)
+    pictures.begin(seen)
+    a = shapes(f, page, letters.shelf(), seen)
+    assert length of a is 3 * NUMBERS and math.floor(a[NUMBERS + 15] / 256) is SKIN
+    assert a.slice(NUMBERS, NUMBERS + 12) is [15 * FINE, 0, 65 * FINE, 10 * FINE, 5 * FINE, 50 * FINE, PARTS / 4, 0, PARTS * 3 / 4, 0, PARTS / 4, PARTS]
 end

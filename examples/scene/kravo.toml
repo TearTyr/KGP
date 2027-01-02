@@ -1,0 +1,11 @@
+name = "kgp-scene"
+version = "0.1.0"
+entry = "main.kv"
+
+[android]
+id = "app.kgp.scene"
+title = "KGP Scene"
+icon_background = "#160d11"
+background = "#160d11"
+background_dark = "#160d11"
+pages = "none"

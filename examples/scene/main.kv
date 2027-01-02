@@ -1,0 +1,80 @@
+# A scene made of layers (scene.kv): a camera on a null flies past cards that stand in the room, one of
+# them a picture. Turn, parent, a label that stays upright and an arrow that follows are all keys.
+#   apk build examples/scene --key KEY --kravo kravo -o scene.apk
+use math
+use sys.fs
+use "../../scene.kv"
+use "../../surface.kv"
+use "../../gpu.kv"
+
+const GROUND = "#160d11"
+const INK = "#f7f3ef"
+const ROSE = "#f0586c"
+const BLUE = "#2b1bff"
+const LONG = 8000                       # it begins anew after this
+const FILE = "card.bmp"
+
+to card(name, fill, x, y, z, turn):
+    return scene.layer(name, [scene.plate(-90, -120, 180, 240, fill, 14)]).place([x, y, z]).turn([0, turn, 0])
+end
+
+to made(wide, high):
+    x = wide / 2
+    y = high / 2
+    layers = [
+        # The camera hangs on the rig. The rig turns around the middle of the scene, the camera comes closer.
+        scene.null("rig").place([x, y, 300]).turn([[0, [0, -50, 0]], [3500, [-12, 25, 0], "swing"], [LONG, [0, -50, 0], "soft"]]),
+        scene.camera("eye", 800).under("rig").place([[0, [0, 0, -1500]], [3500, [0, 0, -900], "swing"], [LONG, [0, 0, -1500], "soft"]]),
+        card("back", "#3a232d", x - 150, y, 620, 20),
+        card("blue", BLUE, x + 170, y - 40, 420, -25),
+        scene.layer("picture", [scene.image(FILE, -120, -120, 240, 240)]).place([x - 60, y + 30, 60]).turn([0, 15, 0]),
+        card("front", ROSE, x + 190, y + 90, -60, -10),
+        # A moon on an arm. The arm turns; the word under the moon does not.
+        scene.null("arm").place([x, y - 130, 200]).turn([[0, 0], [LONG, 720, "even"]]),
+        scene.layer("sun", [scene.ring(0, 0, 120, 1.5, "#7a4356"), scene.disc(0, 0, 26, INK)]).under("arm"),
+        scene.layer("moon", [scene.disc(0, 0, 13, ROSE)]).under("arm").place([120, 0]),
+        scene.layer("word", [scene.title("moon", 0, 36, 16, INK, "medium")]).under("moon").looks("eye"),
+        scene.layer("hand", [scene.line([0, 0, 80, 0, 68, -8, 80, 0, 68, 8], 2.5, BLUE)]).under("arm").aims("moon"),
+        # Two words that the camera does not move.
+        scene.layer("title", [scene.title("Scene", 24, 0, 56, INK, "semibold", false)]).fixed().place([[0, [0, 130]], [600, [0, 110], "snap"]]).there([[0, 0], [400, 1, "out"]])
+    ]
+    return scene.film(layers, wide, high)
+end
+
+# A BMP is the one kind of picture that needs no packing: a head, and then the dots, blue first.
+to write_picture():
+    n = 64
+    out = [66, 77]
+    four = when(v):
+        for each k in [1, 256, 65536, 16777216]: out.add(math.floor(v / k) % 256) end
+    end
+    for each v in [54 + n * n * 3, 0, 54, 40, n, n, 1 + 24 * 65536, 0, n * n * 3, 2835, 2835, 0, 0]: four(v) end
+    for each y from 0 to n - 1:
+        for each x from 0 to n - 1:
+            light = math.floor((x + y) / 8) % 2
+            for each c in [[90, 200], [60, 240], [20 + 3 * x, 247]]: out.add(c[light]) end
+        end
+    end
+    fs.write_bytes(FILE, out)
+end
+
+model App:
+    film = none
+    begun = none
+end
+
+to main():
+    write_picture()
+    app = App()
+    surface.run({
+        size: when(page, dark, time): app.film = made(page.wide / page.sharp, page.high / page.sharp) end,
+        draw: when(time, work):
+            if app.begun is none: app.begun = time end
+            all = gpu.EVERYWHERE
+            items = app.film.picture((time - app.begun) % LONG)
+            return {frame: {layers: [{items: items, places: [{x: 0, y: 0, s: 1, o: 1, box: all.box, edge: all.edge}], touched: none}]}, ground: GROUND, moving: true}
+        end
+    })
+end
+
+main()

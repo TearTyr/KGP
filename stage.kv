@@ -19,7 +19,9 @@
 # A motion, by its name: {ms, curve} and from where something comes: `x` and `y` in points,
 # `wide` as a part of its own width, `opacity`, `grow: true` out of what was pressed, `cut`: a
 # leaning edge that opens from the right (1) or from the left (-1), with `blades` before it:
-# [color, how many thousandths of a second ahead]. `under` keeps the old frame below it.
+# [color, how many thousandths of a second ahead], without a color a gap. `under` keeps the old
+# frame below it. `zoom` is how large something begins, around the middle of the screen, and `push`
+# what becomes of the page behind: {x: a part of the screen, zoom, dim: how much of it fades}.
 # "glide" is how something finds a new place, and "draw" how a line grows.
 use math
 use "./motion.kv"
@@ -82,6 +84,7 @@ model Stage:
         if before is not none:
             for each g in before.groups: was_there[g.key] = g end
         end
+        under_ = self.old
         self.old = none
         stays = {}
         for each g in next.groups:
@@ -114,6 +117,10 @@ model Stage:
         if self.calm: self.old = none end
         self.take_lines(next, time)
         self.moves = self.moves.filter(when(m): return m.has("line") or stays.has(m.key) or m.key.starts_with("leaves ") end)
+        # Something else changed while a page comes: the one before it is still seen.
+        if self.old is none and under_ is not none and not under_.over and not self.calm:
+            if self.moves.filter(when(m): return self.motions[m.motion].has("cut") or self.motions[m.motion].has("under") end) is not empty: self.old = under_ end
+        end
         self.frame = next
         self.moving = true
     end
@@ -197,6 +204,15 @@ model Stage:
         places = []
         moves = {}
         for each m in self.moves: moves[m.key] = m end
+        pushed = none
+        if leaving < 0: pushed = self.pushed() end
+        if pushed is not none:
+            # What goes in front of a page lets that one come back.
+            away = self.how_far(pushed, time)
+            how = self.motions[pushed.motion].push
+            if pushed.key.starts_with("leaves "): away = 1 - away end
+            if (leaving is BEFORE) is pushed.key.starts_with("leaves "): pushed = none end
+        end
         for each i from 0 to length of frame.groups - 1:
             g = frame.groups[i]
             p = {x: 0, y: 0, s: 1, o: 1, box: [-FREE, -FREE, FREE, FREE], edge: [-FREE, FREE]}
@@ -207,6 +223,11 @@ model Stage:
             m = none
             if leaving is -1: m = moves.get(g.key) end
             if i is leaving: m = moves.get("leaves " + g.key) end
+            if pushed is not none and g.up < 0:
+                p.x += how.get("x", 0) * self.wide * away
+                self.zoom(p, 1 + (how.get("zoom", 1) - 1) * away)
+                p.o *= 1 - how.get("dim", 0) * away
+            end
             slip = 0
             if m is not none or i is leaving: slip = self.move_group(g, p, m, time, i is leaving) end
             if g.has("aside"): p.o *= 1 - ASIDE * self.away end
@@ -238,6 +259,20 @@ model Stage:
         return places
     end
 
+    # The page before goes back while a new one that says so cuts in.
+    to pushed():
+        for each m in self.moves:
+            if self.motions[m.motion].has("push") and self.seen(m.key): return m end
+        end
+        return none
+    end
+    # Larger or smaller around the middle of the screen, as a camera that comes closer.
+    to zoom(p, by):
+        p.x = self.wide / 2 + (p.x - self.wide / 2) * by
+        p.y = self.high / 2 + (p.y - self.high / 2) * by
+        p.s *= by
+    end
+
     # Changes the place `p` of a group that moves. Gives how far the opening of a mask has slipped.
     to move_group(g, p, m, time, leaves):
         left = 1
@@ -257,6 +292,7 @@ model Stage:
         by = (how.get("x", 0) + how.get("wide", 0) * box[2]) * left * p.s
         if g.has("mask"): slip = by else: p.x += by end
         p.y += how.get("y", 0) * left * p.s
+        if how.has("zoom"): self.zoom(p, 1 + (how.zoom - 1) * left) end
         if how.has("opacity"): p.o *= 1 - (1 - how.opacity) * left end
         if how.has("grow") and m.get("box") is not none and left > 0 and box[3] > 0:
             s = 1 + (m.box[3] / box[3] - 1) * left
@@ -359,7 +395,13 @@ model Stage:
             to_ = edge(blade[1])
             a = math.min(last_, to_)
             b = math.max(last_, to_)
-            if b - a > 0.5: out.add({k: "box", g: 0, box: [a - by, 0, b - a + by, self.high], cut: [by, by], round: 0, fill: blade[0]}) end
+            # Without a color it is a gap, through which the page before is seen.
+            # As a thick leaning line and not as a box, which is as wide as the glass for the thinnest blade.
+            if b - a > 0.5 and blade[0] is not none:
+                thick = (b - a) / math.sqrt(1 + self.lean * self.lean)
+                middle = (a + b) / 2 + thick * self.lean
+                out.add({k: "line", g: 0, points: [middle, -thick, middle - (self.high + 2 * thick) * self.lean, self.high + thick], width: thick, colors: [blade[0], blade[0]]})
+            end
             last_ = to_
         end
         return out
@@ -697,9 +739,37 @@ test "a page opens over the old one, with a blade before it":
     assert length of p.layers is 3
     # Half of the way: 100 wide and 200 high, with 0.5 to the side for each point down, are 200.
     assert whole([place_of(s, "b", 1200).edge[0]]) is [100]
-    assert whole(p.layers[2].items[0].box) is [-25, 0, 125, 200]
+    # 25 wide, as far as it is straight across; from 75 to 100 above, and 100 further left below.
+    blade = p.layers[2].items[0]
+    assert whole([blade.width * math.sqrt(1.25), (blade.points[0] + blade.points[2]) / 2, (blade.points[1] + blade.points[3]) / 2]) is [25, 37.5, 100]
     assert length of s.picture(1400).layers is 1
     assert not s.moving
+end
+
+test "a page that comes pushes the one before away, and one that goes lets it come back":
+    s = staged(ui.div().children([block("a")]))
+    s.motions.in_ = {cut: 1, ms: 100, curve: [0, 0, 1, 1], push: {x: -0.2, zoom: 0.5, dim: 0.5}, blades: [["#ff0000", 10], [none, 10], ["#00ff00", 20]]}
+    s.motions.near = {ms: 100, zoom: 2, curve: [0, 0, 1, 1]}
+    staged(ui.div().children([ui.div().cover().bg("#0000ff").key("b").enter("in_").leave("in_")]), 1000, s)
+    p = s.picture(1050).layers
+    # Half of the way: 10 to the left, and three quarters as large around the middle (50, 100).
+    root = p[0].places[0]
+    assert whole([root.x, root.y, root.s, root.o]) is [5, 25, 0.75, 0.75]
+    assert place_of(s, "b", 1050).s is 1
+    assert length of p[2].items is 2
+    s.picture(1200)
+    staged(ui.div().children([block("a").enter("near")]), 2000, s)
+    assert whole([place_of(s, "a", 2025).s]) is [1.09]
+    assert whole([place_of(s, "a", 2100).s]) is [1]
+end
+
+test "the page before is still seen when something else changes meanwhile":
+    s = staged(ui.div().children([block("a")]))
+    page = when(more): return ui.div().children([ui.div().cover().bg("#0000ff").key("b").enter("cut").children(more)]) end
+    staged(page([]), 1000, s)
+    staged(page([block("c")]), 1100, s)
+    assert length of s.picture(1200).layers is 3
+    assert length of s.picture(1500).layers is 1
 end
 
 test "what goes lies over the new frame until it is gone":

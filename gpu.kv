@@ -181,7 +181,12 @@ to picture(kept, frame, page, shelf, seen = none):
         items: [{k: "box", g: 0, t: none, box: [0, 0, page.wide / page.sharp, page.high / page.sharp], cut: [0, 0], fill: page.ground}],
         places: [{x: 0, y: 0, s: 1, o: 1, box: EVERYWHERE.box, edge: EVERYWHERE.edge}]
     }]
-    for each l in paint.layers_of(frame): layers.add(l) end
+    # What lies under a ground that covers all of the glass is not drawn: on its way, that is the whole
+    # page before.
+    for each l in paint.layers_of(frame):
+        if covers(l, page): layers = [] end
+        layers.add(l)
+    end
     news = []
     live = where_they_are(kept, layers)
     full = kept.parts is empty
@@ -299,9 +304,25 @@ to put_down(kept, live, part, l):
     return true
 end
 
+# Whether the first thing of a layer is a plain color over all of the glass.
+to covers(l, page):
+    if l.items is empty: return false end
+    i = l.items[0]
+    # It gets darker when a finger is on it.
+    if i.get("t") is not none and i.t >= 0: return false end
+    if i.k is not "box" or i.fill is none or i.get("dim", 1) < 1: return false end
+    if i.has("border") or i.has("shade") or i.cut is not [0, 0] or i.get("round", 0) > 0: return false end
+    p = l.places[i.g]
+    if p.o < 1 or p.s is not 1 or p.x is not 0 or p.y is not 0 or p.edge[0] > -paint.FREE or p.edge[1] < paint.FREE: return false end
+    b = [math.max(i.box[0], p.box[0]), math.max(i.box[1], p.box[1]), math.min(i.box[0] + i.box[2], p.box[2]), math.min(i.box[1] + i.box[3], p.box[3])]
+    s = page.sharp
+    return b[0] * s <= 0.05 and b[1] * s <= 0.05 and b[2] * s >= page.wide - 0.05 and b[3] * s >= page.high - 0.05
+end
+
 to same(part, l, page, seen):
     if part.id is none or part.id is not l.get("id") or length of part.stood is not length of l.places: return false end
     # A picture of it has come since then, or another one has lost its place.
+    if part.ground is none and covers(l, page) or part.ground is not none and not covers(l, page): return false end
     if seen is not none and part.version >= 0 and part.version is not seen.version: return false end
     # What lay far above and below the glass was left out when the shapes were made.
     for each i from 0 to length of l.places - 1:
@@ -331,6 +352,7 @@ to take(part, made):
     part.runs = made.runs
     part.shown = made.shown
     part.version = made.version
+    part.ground = made.ground
     part.stood = made.stood
 end
 
@@ -415,9 +437,17 @@ to made_of(layer, page, shelf, seen):
         out.add(item.g)
         if item.get("t") is none: out.add(0) else: out.add(item.t + 1) end
     end
+    # As long as nothing but this color is there, more of it changes nothing.
+    ground = none
+    if covers(layer, page): ground = layer.items[0].fill end
+    alone = ground
     for each item in layer.items:
         dim = item.get("dim", 1)
         if dim <= 0: continue end
+        if alone is not none and out is not empty:
+            if item.k is "box" and item.fill is alone and not item.has("border") and not item.has("shade"): continue end
+            alone = none
+        end
         if far_away(item, layer.places[item.g], page):
             cut_off[item.g] = true
             continue
@@ -540,7 +570,7 @@ to made_of(layer, page, shelf, seen):
         runs = seen.runs
         seen.runs = []
     end
-    return {list: out, runs: runs, shown: shown_, version: version, stood: stood}
+    return {list: out, runs: runs, shown: shown_, version: version, stood: stood, ground: ground}
 end
 
 # More than a page above or below the glass: then it waits until its group has come closer.
@@ -629,6 +659,28 @@ test "a picture on a turned plate is pieces of it, and goes with its group":
     a = shapes(f, page, letters.shelf(), seen)
     assert length of a is 3 * NUMBERS and math.floor(a[NUMBERS + 15] / 256) is SKIN
     assert a.slice(NUMBERS, NUMBERS + 12) is [10 * FINE, 0, 60 * FINE, 10 * FINE, 0, 50 * FINE, PARTS / 4, 0, PARTS * 3 / 4, 0, PARTS / 4, PARTS]
+end
+
+test "what is under a ground over all of the glass is not drawn, nor the same ground twice":
+    page = paint.sheet(100, 100, 2, "#000000", 0)
+    place = when(x): return {x: x, y: 0, s: 1, o: 1, box: EVERYWHERE.box, edge: EVERYWHERE.edge} end
+    box = when(g, wide, fill): return {k: "box", g: g, t: none, box: [0, 0, wide, 100], cut: [0, 0], fill: fill} end
+    below = {id: "below", items: [box(0, 50, "#ff0000")], places: [place(0)], touched: none}
+    over = when(items, x): return {id: "over", items: items, places: [place(x), place(3)], touched: none} end
+    kept = keep()
+    many = when(l):
+        sum = 0
+        runs = picture(kept, {layers: [below, l]}, page, letters.shelf()).runs
+        for each i from 0 to length of runs / 3 - 1: sum += runs[i * 3 + 1] end
+        return sum
+    end
+    items = [box(0, 100, "#111111"), box(0, 90, "#111111"), box(1, 40, "#111111"), box(0, 10, "#222222"), box(0, 90, "#111111")]
+    # The second and the third one are nothing new; the last one covers the fourth in part.
+    assert many(over(items, 0)) is 3
+    # As soon as it goes aside, everything is needed: the ground, what is below, and the five.
+    assert many(over(items, 1)) is 7
+    assert many(over(items, 0)) is 3
+    assert many(over([box(0, 99, "#111111")], 0)) is 3
 end
 
 test "what only moves, fades or is touched sends no shape again":

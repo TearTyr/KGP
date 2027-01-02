@@ -590,10 +590,14 @@ It gives plain items for `ui.art`, so a scene can lie in any page, and the card 
 
 | | Before | Now |
 |---|---|---|
-| One picture on the way, in the program | 2.0 ms | 0.4 to 0.6 ms |
-| What crosses for it | 100 KB | 2.7 to 3.8 KB |
-| What crosses for the whole way | 3.2 MB | 0.19 MB |
-| The first picture of a page that was never seen | 11 to 36 ms | 2.4 ms |
+| One picture on the way, in the program | 2.0 ms | 0.4 ms |
+| What crosses for it | 100 KB | 2 KB |
+| What crosses for the whole way | 3.2 MB | 0.12 MB |
+| The first picture of a page that was never seen | 11 to 36 ms | 2.6 to 3 ms |
+| How often each dot is painted on the way | 9 to 10 times | 3 to 5 times |
+| and at rest, while the ground drifts | 4.9 times | 2.2 times |
+
+The last two rows come from leaving out what nobody can see: everything under a ground that covers the glass, which on the way was the whole page before, and the same ground painted again over itself. On Android's emulated phone, which paints with its processor, one switch took 936 ms of work before and 563 ms with the kept shapes alone; that machine was also slower at everything else in the first run, by about a third, so part of the difference is not ours.
 
 What comes out was compared with the way before: pages at rest are the same, apart from the JPEG they were kept in. Words keep to whole dots downward too now, which moved one list in `tests/moments.png` by one dot. This needs the Kravo whose host takes the new `draw`. **Not done:** a page in which a line grows is still worked out in full for each picture, though little of it crosses; nobody has tried it on a real phone.
 
